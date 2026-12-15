@@ -9,6 +9,32 @@
 #include <dispmprt.h>
 
 #define A690_TAG 'D69A'
+
+static HANDLE g_LogHandle = NULL;
+
+static VOID A690LogOpen(VOID)
+{
+    UNICODE_STRING path;
+    OBJECT_ATTRIBUTES oa;
+    IO_STATUS_BLOCK iosb;
+    RtlInitUnicodeString(&path, L"\\??\\C:\\Windows\\Temp\\a690kmd.log");
+    InitializeObjectAttributes(&oa, &path, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, NULL, NULL);
+    ZwCreateFile(&g_LogHandle, FILE_APPEND_DATA | SYNCHRONIZE, &oa, &iosb, NULL,
+                 FILE_ATTRIBUTE_NORMAL, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                 FILE_OPEN_IF, FILE_SYNCHRONOUS_IO_NONALERT, NULL, 0);
+    if (!NT_SUCCESS(iosb.Status))
+        g_LogHandle = NULL;
+}
+
+static VOID A690Log2(const char *tag, ULONG_PTR v1, ULONG_PTR v2)
+{
+    char buf[192];
+    IO_STATUS_BLOCK iosb;
+    if (!g_LogHandle || KeGetCurrentIrql() != PASSIVE_LEVEL)
+        return;
+    RtlStringCbPrintfA(buf, sizeof(buf), "%s %p %p\r\n", tag, (void *)v1, (void *)v2);
+    ZwWriteFile(g_LogHandle, NULL, NULL, NULL, &iosb, buf, (ULONG)strlen(buf), NULL, NULL);
+}
 #define A690_NODE_COUNT 1u
 #define A690_APERTURE_ID 1u
 #define A690_APERTURE_SIZE (512u * 1024u * 1024u)
@@ -29,6 +55,7 @@ typedef struct _A690_DUMMY {
 
 static NTSTATUS APIENTRY A690AddDevice(PDEVICE_OBJECT pdo, PVOID *ctx)
 {
+    A690Log2("AddDevice pdo", (ULONG_PTR)pdo, 0);
     PA690_ADAPTER a = (PA690_ADAPTER)ExAllocatePool2(POOL_FLAG_NON_PAGED, sizeof(*a), A690_TAG);
     if (!a)
         return STATUS_NO_MEMORY;
@@ -43,6 +70,7 @@ static NTSTATUS APIENTRY A690StartDevice(PVOID ctx, PDXGK_START_INFO start,
                                          PULONG sources, PULONG children)
 {
     PA690_ADAPTER a = (PA690_ADAPTER)ctx;
+    A690Log2("StartDevice ver", dxgk ? dxgk->Version : 0, start ? start->AdapterLuid.LowPart : 0);
     a->StartInfo = *start;
     a->Dxgk = *dxgk;
     *sources = 0;   /* render-only for now */
@@ -166,9 +194,9 @@ static VOID APIENTRY A690ControlEtwLogging(BOOLEAN enable, ULONG flags, UCHAR le
 static NTSTATUS APIENTRY A690QueryAdapterInfo(HANDLE hAdapter,
                                               const DXGKARG_QUERYADAPTERINFO *q)
 {
-    UNREFERENCED_PARAMETER(hAdapter);
     if (!q)
         return STATUS_INVALID_PARAMETER;
+    A690Log2("QAI type", (ULONG_PTR)q->Type, (ULONG_PTR)q->OutputDataSize);
 
     switch (q->Type) {
     case DXGKQAITYPE_DRIVERCAPS: {
@@ -186,7 +214,7 @@ static NTSTATUS APIENTRY A690QueryAdapterInfo(HANDLE hAdapter,
         caps.PresentationCaps.MaxTextureWidthShift = 3;
         caps.PresentationCaps.MaxTextureHeightShift = 3;
         caps.FlipCaps.FlipOnVSyncMmIo = 1;
-        caps.SchedulingCaps.MultiEngineAware = 0;
+        caps.SchedulingCaps.MultiEngineAware = 1;
         caps.SchedulingCaps.PreemptionAware = 1;
         caps.SchedulingCaps.CancelCommandAware = 1;
         caps.MemoryManagementCaps.VirtualAddressingSupported = 1;
@@ -294,6 +322,7 @@ static NTSTATUS APIENTRY A690QueryAdapterInfo(HANDLE hAdapter,
                 RtlZeroMemory(q->pOutputData, q->OutputDataSize);
             return STATUS_SUCCESS;
         }
+        A690Log2("QAI unsupported", (ULONG_PTR)q->Type, 0);
         return STATUS_NOT_SUPPORTED;
     }
 }
@@ -681,6 +710,8 @@ DriverEntry(
     DRIVER_INITIALIZATION_DATA init;
     NTSTATUS status;
 
+    A690LogOpen();
+    A690Log2("DriverEntry", (ULONG_PTR)DriverObject, 0);
     RtlZeroMemory(&init, sizeof(init));
     init.Version = DXGKDDI_INTERFACE_VERSION_WDDM2_0;
     init.DxgkDdiAddDevice = A690AddDevice;
@@ -741,6 +772,7 @@ DriverEntry(
     init.DxgkDdiPowerRuntimeControlRequest = A690PowerRuntimeControlRequest;
 
     status = DxgkInitialize(DriverObject, RegistryPath, &init);
+    A690Log2("DxgkInitialize status", (ULONG_PTR)status, 0);
     DbgPrint("A690KMD: DxgkInitialize status=0x%08X\n", (unsigned)status);
     return status;
 }
