@@ -252,7 +252,7 @@ if ($LASTEXITCODE -ne 0) {
 
 $sysPath = Join-Path $pkgDir 'a690kmd.sys'
 $linkArgs = @(
-    '/nologo', '/DRIVER', '/SUBSYSTEM:NATIVE,10.00', '/ENTRY:FxDriverEntry',
+    '/nologo', '/DRIVER', '/SUBSYSTEM:NATIVE,10.00', '/ENTRY:DriverEntry',
     '/MACHINE:ARM64', '/NODEFAULTLIB', '/INCREMENTAL:NO', '/RELEASE', '/OPT:REF',
     '/OPT:ICF', '/DEBUG', '/MERGE:_TEXT=.text', '/MERGE:_PAGE=PAGE',
     '/SECTION:INIT,d',
@@ -260,8 +260,7 @@ $linkArgs = @(
     "/LIBPATH:$wdkLib", "/LIBPATH:$wdfLib",
     "/OUT:$sysPath", "/PDB:$pdb", "/MAP:$(Join-Path $OutDir 'a690kmd.map')"
 ) + @($obj) + @(
-    'BufferOverflowFastFailK.lib', 'ntoskrnl.lib', 'hal.lib',
-    'wdfdriverentry.lib', 'wdfldr.lib'
+    'BufferOverflowFastFailK.lib', 'ntoskrnl.lib', 'hal.lib'
 )
 
 Write-Host "Linking $sysPath"

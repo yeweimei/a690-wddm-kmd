@@ -53,12 +53,6 @@ StartType      = 3               ; SERVICE_DEMAND_START
 ErrorControl   = 1               ; SERVICE_ERROR_NORMAL
 ServiceBinary  = %13%\a690kmd.sys
 
-[A690Kmd_Inst.Wdf]
-KmdfService = a690kmd, A690Kmd_Wdf
-
-[A690Kmd_Wdf]
-KmdfLibraryVersion = 1.35
-
 [Strings]
 SPSVCINST_ASSOCSERVICE = 0x00000002
 Provider    = "A690 WDDM KMD Project"
