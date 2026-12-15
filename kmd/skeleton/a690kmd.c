@@ -321,6 +321,22 @@ static NTSTATUS APIENTRY A690QueryAdapterInfo(HANDLE hAdapter,
         *(UINT *)q->pOutputData = 0;
         return STATUS_SUCCESS;
 
+    case DXGKQAITYPE_HISTORYBUFFERPRECISION: {
+        DXGKARG_HISTORYBUFFERPRECISION *p =
+            (DXGKARG_HISTORYBUFFERPRECISION *)q->pOutputData;
+        UINT i;
+        for (i = 0; i < q->OutputDataSize / sizeof(*p); i++)
+            p[i].PrecisionBits = 64;
+        return STATUS_SUCCESS;
+    }
+
+    case DXGKQAITYPE_64BITONLYCAPS:
+    case DXGKQAITYPE_PAGINGPROCESSGPUVASIZE:
+        if (q->OutputDataSize < sizeof(UINT))
+            return STATUS_BUFFER_TOO_SMALL;
+        *(UINT *)q->pOutputData = 0;
+        return STATUS_SUCCESS;
+
     default:
         /* perf data queries (24..26) are optional: return zeroed data */
         if ((ULONG)q->Type >= 24u && (ULONG)q->Type <= 26u) {
