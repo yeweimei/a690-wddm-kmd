@@ -63,7 +63,11 @@ jobs:
             -OutDir "$env:GITHUB_WORKSPACE\kmd\skeleton\out" `
             -PackagesDir "$env:RUNNER_TEMP\kmd-wdk" `
             -WdkVersion $env:WDK_VERSION `
-            -KitVersion $env:KIT_VERSION
+            -KitVersion $env:KIT_VERSION `
+            -TestSign
+          $devcon = Join-Path $env:RUNNER_TEMP "kmd-wdk\microsoft.windows.wdk.arm64.$env:WDK_VERSION\c\tools\$env:KIT_VERSION\ARM64\devcon.exe"
+          if (-not (Test-Path -LiteralPath $devcon)) { throw "devcon.exe not found: $devcon" }
+          Copy-Item -LiteralPath $devcon -Destination "$env:GITHUB_WORKSPACE\kmd\skeleton\out\package\devcon.exe" -Force
 
       - name: Verify package outputs
         shell: pwsh
@@ -114,5 +118,7 @@ jobs:
             kmd/skeleton/out/package/a690kmd.sys
             kmd/skeleton/out/package/a690kmd.inf
             kmd/skeleton/out/package/a690kmd.cat
+            kmd/skeleton/out/package/devcon.exe
+            kmd/skeleton/out/test-signing/a690kmd-test.cer
           if-no-files-found: error
           retention-days: 14
