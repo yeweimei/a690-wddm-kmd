@@ -348,8 +348,8 @@ static NTSTATUS APIENTRY A690DestroyAllocation(HANDLE hAdapter,
     if (!a)
         return STATUS_SUCCESS;
     for (i = 0; i < a->NumAllocations; i++)
-        if (a->pAllocationList[i].hAllocation)
-            ExFreePoolWithTag(a->pAllocationList[i].hAllocation, A690_TAG);
+        if (a->pAllocationList[i])
+            ExFreePoolWithTag(a->pAllocationList[i], A690_TAG);
     return STATUS_SUCCESS;
 }
 
