@@ -41,6 +41,45 @@ static VOID A690Log2(const char *tag, ULONG_PTR v1, ULONG_PTR v2)
 #define A690_PAGING_BUF_SIZE 0x10000u
 #define A690_VA_BITS 39u
 #define A690_LEVELS 3u
+#define A690_GPU_REG_PA 0x03D00000ULL   /* SC8280XP GPU register aperture */
+#define A690_GPU_REG_SIZE 0x40000u
+
+/* Read-only hardware probe, gated by HKLM\...\Services\a690kmd\Parameters\ProbeGpu=1. */
+static VOID A690ProbeGpu(VOID)
+{
+    RTL_QUERY_REGISTRY_TABLE q[2];
+    ULONG probe = 0;
+    PHYSICAL_ADDRESS pa;
+    PUCHAR base;
+
+    RtlZeroMemory(q, sizeof(q));
+    q[0].Flags = RTL_QUERY_REGISTRY_DIRECT | RTL_QUERY_REGISTRY_TYPECHECK;
+    q[0].Name = L"ProbeGpu";
+    q[0].EntryContext = &probe;
+    q[0].DefaultType = (REG_DWORD << RTL_QUERY_REGISTRY_TYPECHECK_SHIFT) | REG_NONE;
+    if (!NT_SUCCESS(RtlQueryRegistryValues(
+            RTL_REGISTRY_ABSOLUTE,
+            L"\\Registry\\Machine\\SYSTEM\\CurrentControlSet\\Services\\a690kmd\\Parameters",
+            q, NULL, NULL)) || probe != 1) {
+        return;
+    }
+
+    pa.QuadPart = A690_GPU_REG_PA;
+    base = (PUCHAR)MmMapIoSpaceEx(pa, A690_GPU_REG_SIZE, PAGE_READWRITE | PAGE_NOCACHE);
+    if (!base) {
+        A690Log2("gpu probe map failed", 0, 0);
+        return;
+    }
+    /* a6xx register map: offsets are dword indices (mesa a6xx.xml). */
+    A690Log2("gpu probe rbbm_status",
+             READ_REGISTER_ULONG((volatile ULONG *)(base + 0x0210u * 4u)),
+             READ_REGISTER_ULONG((volatile ULONG *)(base + 0x0201u * 4u)));
+    A690Log2("gpu probe vbif_version",
+             READ_REGISTER_ULONG((volatile ULONG *)(base + 0x3000u * 4u)),
+             READ_REGISTER_ULONG((volatile ULONG *)(base + 0x0211u * 4u)));
+    MmUnmapIoSpace(base, A690_GPU_REG_SIZE);
+    A690Log2("gpu probe done", 1, 0);
+}
 
 typedef struct _A690_ADAPTER {
     DXGKRNL_INTERFACE Dxgk;
@@ -76,6 +115,7 @@ static NTSTATUS APIENTRY A690StartDevice(PVOID ctx, PDXGK_START_INFO start,
     *sources = 0;   /* render-only for now */
     *children = 0;
     a->Started = TRUE;
+    A690ProbeGpu();
     A690Log2("StartDevice done", a->StartInfo.AdapterLuid.LowPart, 0);
     DbgPrint("A690KMD: WDDM adapter started (LUID=%08x:%08x)\n",
              start->AdapterLuid.HighPart, start->AdapterLuid.LowPart);
