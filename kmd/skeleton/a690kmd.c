@@ -76,6 +76,7 @@ static NTSTATUS APIENTRY A690StartDevice(PVOID ctx, PDXGK_START_INFO start,
     *sources = 0;   /* render-only for now */
     *children = 0;
     a->Started = TRUE;
+    A690Log2("StartDevice done", a->StartInfo.AdapterLuid.LowPart, 0);
     DbgPrint("A690KMD: WDDM adapter started (LUID=%08x:%08x)\n",
              start->AdapterLuid.HighPart, start->AdapterLuid.LowPart);
     return STATUS_SUCCESS;
@@ -122,7 +123,7 @@ static NTSTATUS APIENTRY A690QueryChildRelations(PVOID ctx,
 {
     UNREFERENCED_PARAMETER(ctx);
     UNREFERENCED_PARAMETER(rel);
-    UNREFERENCED_PARAMETER(size);
+    A690Log2("QueryChildRelations size", size, 0);
     return STATUS_SUCCESS;
 }
 
@@ -231,6 +232,8 @@ static NTSTATUS APIENTRY A690QueryAdapterInfo(HANDLE hAdapter,
         RtlZeroMemory(q->pOutputData, q->OutputDataSize);
         RtlCopyMemory(q->pOutputData, &caps,
                       min(q->OutputDataSize, (UINT)sizeof(caps)));
+        A690Log2("QAI caps mm/wddm", caps.MemoryManagementCaps.Value, caps.WDDMVersion);
+        A690Log2("QAI caps nodes/slot", caps.GpuEngineTopology.NbAsymetricProcessingNodes, caps.MaxAllocationListSlotId);
         return STATUS_SUCCESS;
     }
 
@@ -257,6 +260,7 @@ static NTSTATUS APIENTRY A690QueryAdapterInfo(HANDLE hAdapter,
         o->PagingBufferSegmentId = A690_APERTURE_ID;
         o->PagingBufferSize = A690_PAGING_BUF_SIZE;
         o->PagingBufferPrivateDataSize = 0;
+        A690Log2("QAI segment stride", o->SegmentDescriptorStride, d->Flags.Value);
         return STATUS_SUCCESS;
     }
 
@@ -273,6 +277,7 @@ static NTSTATUS APIENTRY A690QueryAdapterInfo(HANDLE hAdapter,
         caps.PageTableLevelCount = A690_LEVELS;
         RtlCopyMemory(q->pOutputData, &caps,
                       min(q->OutputDataSize, (UINT)sizeof(caps)));
+        A690Log2("QAI gpummu caps", caps.VirtualAddressBitCount, caps.PageTableLevelCount);
         return STATUS_SUCCESS;
     }
 
@@ -306,6 +311,7 @@ static NTSTATUS APIENTRY A690QueryAdapterInfo(HANDLE hAdapter,
         caps.Flags.GpuMmuSupported = 1;
         RtlCopyMemory(q->pOutputData, &caps,
                       min(q->OutputDataSize, (UINT)sizeof(caps)));
+        A690Log2("QAI phys caps", caps.NumExecutionNodes, caps.DxgkPhysicalAdapterHandle ? 1 : 0);
         return STATUS_SUCCESS;
     }
 
@@ -330,6 +336,7 @@ static NTSTATUS APIENTRY A690QueryAdapterInfo(HANDLE hAdapter,
 static NTSTATUS APIENTRY A690CreateDevice(HANDLE hAdapter, DXGKARG_CREATEDEVICE *a)
 {
     PA690_DUMMY d;
+    A690Log2("CreateDevice", 0, 0);
     UNREFERENCED_PARAMETER(hAdapter);
     if (!a)
         return STATUS_INVALID_PARAMETER;
@@ -352,6 +359,7 @@ static NTSTATUS APIENTRY A690CreateAllocation(HANDLE hAdapter,
                                               DXGKARG_CREATEALLOCATION *a)
 {
     UINT i;
+    A690Log2("CreateAllocation", a ? a->NumAllocations : 0, 0);
     UNREFERENCED_PARAMETER(hAdapter);
     if (!a)
         return STATUS_INVALID_PARAMETER;
@@ -450,7 +458,7 @@ static NTSTATUS APIENTRY A690SubmitCommand(HANDLE hAdapter,
                                            const DXGKARG_SUBMITCOMMAND *a)
 {
     UNREFERENCED_PARAMETER(hAdapter);
-    UNREFERENCED_PARAMETER(a);
+    A690Log2("SubmitCommand", a ? a->SubmissionFenceId : 0, 0);
     return STATUS_SUCCESS;
 }
 
