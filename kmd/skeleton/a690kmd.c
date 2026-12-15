@@ -42,7 +42,7 @@ static NTSTATUS APIENTRY A690StartDevice(PVOID ctx, PDXGK_START_INFO start,
                                          PDXGKRNL_INTERFACE dxgk,
                                          PULONG sources, PULONG children)
 {
-    PA690_ADAPTER a = ctx;
+    PA690_ADAPTER a = (PA690_ADAPTER)ctx;
     a->StartInfo = *start;
     a->Dxgk = *dxgk;
     *sources = 0;   /* render-only for now */
@@ -61,7 +61,7 @@ static NTSTATUS APIENTRY A690StopDevice(PVOID ctx)
 
 static NTSTATUS APIENTRY A690RemoveDevice(PVOID ctx)
 {
-    PA690_ADAPTER a = ctx;
+    PA690_ADAPTER a = (PA690_ADAPTER)ctx;
     if (a)
         ExFreePoolWithTag(a, A690_TAG);
     return STATUS_SUCCESS;
