@@ -470,6 +470,24 @@ static NTSTATUS APIENTRY A690Patch(HANDLE hAdapter, const DXGKARG_PATCH *a)
     return STATUS_SUCCESS;
 }
 
+/* Dxgkrnl requires that either all render-relevant DDIs are NULL or all of
+ * them are non-NULL; a partial set is rejected when ADAPTER_RENDER is created
+ * ("Not all the render relevant DDIs are NULL", STATUS_REVISION_MISMATCH).
+ * These two complete the table; they are not used until a UMD submits work. */
+static NTSTATUS APIENTRY A690Render(HANDLE hContext, DXGKARG_RENDER *a)
+{
+    UNREFERENCED_PARAMETER(hContext);
+    UNREFERENCED_PARAMETER(a);
+    return STATUS_NOT_SUPPORTED;
+}
+
+static NTSTATUS APIENTRY A690Present(HANDLE hContext, DXGKARG_PRESENT *a)
+{
+    UNREFERENCED_PARAMETER(hContext);
+    UNREFERENCED_PARAMETER(a);
+    return STATUS_NOT_SUPPORTED;
+}
+
 static NTSTATUS APIENTRY A690SubmitCommand(HANDLE hAdapter,
                                            const DXGKARG_SUBMITCOMMAND *a)
 {
@@ -765,6 +783,8 @@ DriverEntry(
     init.DxgkDdiCloseAllocation = A690CloseAllocation;
     init.DxgkDdiCreateContext = A690CreateContext;
     init.DxgkDdiDestroyContext = A690DestroyContext;
+    init.DxgkDdiRender = A690Render;
+    init.DxgkDdiPresent = A690Present;
     init.DxgkDdiPatch = A690Patch;
     init.DxgkDdiSubmitCommand = A690SubmitCommand;
     init.DxgkDdiSubmitCommandVirtual = A690SubmitCommandVirtual;
