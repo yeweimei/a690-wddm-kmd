@@ -3,7 +3,11 @@
 > 目标：为 HUAWEI MateBook E Go 2023（Snapdragon 8cx Gen 3 / Adreno 690 / SC8280XP，Windows 11 ARM64）实现自研内核态 WDDM 驱动，替代 `qcdxkm8280.sys`，逐步打通显示 + 3D，并配套 Mesa Turnip WDDM 后端。
 
 ## 当前阶段
-Phase 0：资料调研、参考实现对照、构建/测试环境和恢复方案建设。
+Phase 0 完成（Gate 0 通过）：参考对照、WDK/CI 构建、测试签名最小 WDM 骨架已在 MateBook 加载/卸载验证。
+
+- 项目仓库：https://github.com/yeweimei/a690-wddm-kmd
+- 当前骨架：`kmd/skeleton/`（纯 WDM、根枚举 `ROOT\A690KMD`、不碰硬件/原厂驱动）
+- 下一步：Phase 1，接 `DxgkInitialize` WDDM DDI 最小骨架。
 
 ## 目录
 - `PLAN.md` — 总体推进规划（阶段、里程碑、工作流、风险、验收）

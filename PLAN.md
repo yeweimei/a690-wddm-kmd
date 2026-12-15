@@ -24,14 +24,16 @@
 ## 3. 阶段计划
 
 ### Phase 0：资料与基础设施（当前，目标 2–4 周）
-- [ ] 建立项目目录、规划、文档（本次完成）
+- [x] 建立项目目录、规划、文档（完成）
 - [ ] W1 参考实现对照（A650 elish / A740 Sharky / A740 S23 / MS samples / Linux A690）
-- [ ] W2 在 CI 上编译 WDK ARM64 最小驱动/官方 KMDOD 或 render-only 骨架并确认可加载（testsigning）
-- [ ] W3 测试机轻量清点：GPU PnP、驱动/固件版本与路径、ACPI 资源、当前 testsigning/Vulkan 状态；不做大文件备份
-- [ ] W4/W5 技术预研：A690 上电/GMU/SMMU 寄存器序列与 `tu_knl_wddm.cc` 接口梳理
-- [ ] **Gate 0**：完成上述文档与 PoC 编译/加载；明确许可证与工作量后再进入 Phase 1
+- [x] W2 WDK ARM64 最小骨架：CI `kmd-build` 成功，测试签名后在 MateBook 上 `ROOT\A690KMD` 加载/卸载验证通过（WDM 版）
+- [x] W3 测试机轻量清点：`docs/device-inventory.md` + `tools/device/ROLLBACK.md`
+- [~] W4/W5 技术预研：参考对照已完成入口/模块级梳理；下一步进入 Phase 1 骨架移植（WDDM DDI）
+- [x] **Gate 0**：文档、PoC 编译、测试签名加载/卸载均验证通过（项目仓库 https://github.com/yeweimei/a690-wddm-kmd）
 
 ### Phase 1：最小 WDDM KMD 骨架（1–2 个月）
+
+> 起点：当前 `kmd/skeleton/` 的纯 WDM 骨架（已验证可加载）；下一步注册 `DxgkInitialize` 并实现 `DxgkDdiAddDevice/StartDevice` 等最小 DDI，绑定 `ROOT\A690KMD` 测试设备先跑通 Dxgkrnl，再切换 ACPI 设备。
 - 绑定 `ACPI\VEN_QCOM&DEV_0636&SUBSYS_QRD08280&REV_1823`（测试机设备 ID）
 - `DriverEntry` / `DxgkInitialize` / AddDevice/StartDevice、QueryAdapterInfo、分配/释放 allocation、空提交、fence 上报
 - 注册为测试签名驱动，在测试机正常启动，不触碰 GPU 硬件寄存器（或只做只读查询）
