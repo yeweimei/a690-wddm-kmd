@@ -17,3 +17,22 @@
 
 - 测试机 `ROOT\DISPLAY\0000` 保持 `Status=OK / CM_PROB_NONE`；原厂 Adreno 驱动未改动。
 - 注意：`ProbeGpu=1` 目前留在设备注册表 `HKLM\SYSTEM\CurrentControlSet\Services\a690kmd\Parameters` 下，后续若不需要可在部署脚本中删除。
+
+## 2026-12-16：GPUCC/CX 上电（step 1）
+
+- 代码：`A690GpuPowerUp()`，`ProbeGpu=2` 时在寄存器探测前执行（commit `04a683a`）。参考 Linux `gpucc-sc8280xp.c` + `clk/qcom/gdsc.c`，并对照 elish `gpu_boot.c` 的 SM8250 流程换成 SC8280XP 寄存器：
+  - GCC GPU 页 `0x171000`：`CFG_AHB` (0x004)、`MEMNOC_GFX` (0x010)、`SNOC_DVM_GFX` (0x020)、`DDRSS_GPU_AXI` (0x15c)。
+  - GPUCC `0x03D90000/0x9000`：`CX_GDSCR=0x106C`、`CX_GDS_HW_CTRL=0x1540`、`CXO_CBCR=0x109C`、`CX_GMU_CBCR=0x1098`、`AHB_CBCR=0x1078`、`HUB_AON_CBCR=0x1178`、`SMMU_VOTE_CBCR=0x5000`、`GX_GDSCR=0x100C`、`GX_CLAMP_IO_CTRL=0x1508`。
+- 实测结果（MateBook，CI run `49677161442`，日志 `C:\Windows\Temp\a690kmd.log`）：
+  - `cfg_ahb` 进入即 `0x9`（已开启）；`ddrss_gpu_axi=0x00300001` 开启；`memnoc/snoc` 仍带 `CLK_OFF`（投票类时钟，无 GPU 投票时保持 halt，属正常）。
+  - CX GDSC 之前 `gdscr=0x00222801`（SW_COLLAPSE=1，关）、`gds_hw_ctrl=0x5FF4`（未上电）；执行 init + 释放 collapse 后 `gds_hw_ctrl=0x80001FE0`（bit31 PWR_ON=1），`gdscr=0xF8282800`（含 RETAIN_FF）。
+  - 时钟：`cxo_cbcr` 从 `0x80000000` → `0x00000001`，`smmu_vote=1`，`cx_gmu_cbcr=0x6221`，`hub_aon=1`。
+  - GX GDSC 仍 `0x00222801`（SW_COLLAPSE=1，关）——按 Linux，GX 域由 GMU 固件控制上电，符合预期。因此 GPU 寄存器（RBBM/VBIF）仍读 0。
+  - 设备 PnP 仍 `Status=OK / CM_PROB_NONE`，原厂驱动未受影响。
+- 固件已就位：从 linux-firmware 下载并放到 `C:\Windows\System32\drivers\a690-gpu\`：`a660_gmu.bin`（55252B, sha256 8acab7b4…）、`a660_sqe.fw`（43292B, sha256 d222f3fe…）。后续需要 ZAP shader 文件（linux-firmware 里没有 a690 zap，需要从设备固件/厂商包提取或另行获取）。
+
+## 下一步（step 2）
+
+1. 移植 GMU 启动：`a660_gmu.bin` 解析（`gmu_fw.c`）→ GMU 寄存器上电/复位 → HFI（共享内存 + 消息）→ 启动 GMU → HFI 发 CORE_START/GX 上电。
+2. 之后 SQE（`a660_sqe.fw`）+ ZAP → CP ring → 最小 IB 提交 + fence。
+3. 注意与原厂 QCDX 的 GPUCC 状态冲突：目前 CX 上电是背着 vendor 驱动做的，后续 GMU/CP 阶段应先在测试机解绑/禁用原厂 ACPI GPU 设备再做，保留回滚。
