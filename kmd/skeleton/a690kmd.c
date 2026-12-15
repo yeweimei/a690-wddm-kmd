@@ -29,7 +29,7 @@ typedef struct _A690_DUMMY {
 
 static NTSTATUS APIENTRY A690AddDevice(PDEVICE_OBJECT pdo, PVOID *ctx)
 {
-    PA690_ADAPTER a = ExAllocatePool2(POOL_FLAG_NON_PAGED, sizeof(*a), A690_TAG);
+    PA690_ADAPTER a = (PA690_ADAPTER)ExAllocatePool2(POOL_FLAG_NON_PAGED, sizeof(*a), A690_TAG);
     if (!a)
         return STATUS_NO_MEMORY;
     RtlZeroMemory(a, sizeof(*a));
@@ -304,7 +304,7 @@ static NTSTATUS APIENTRY A690CreateDevice(HANDLE hAdapter, DXGKARG_CREATEDEVICE 
     UNREFERENCED_PARAMETER(hAdapter);
     if (!a)
         return STATUS_INVALID_PARAMETER;
-    d = ExAllocatePool2(POOL_FLAG_NON_PAGED, sizeof(*d), A690_TAG);
+    d = (PA690_DUMMY)ExAllocatePool2(POOL_FLAG_NON_PAGED, sizeof(*d), A690_TAG);
     if (!d)
         return STATUS_NO_MEMORY;
     d->Tag = A690_TAG;
@@ -328,7 +328,7 @@ static NTSTATUS APIENTRY A690CreateAllocation(HANDLE hAdapter,
         return STATUS_INVALID_PARAMETER;
     for (i = 0; i < a->NumAllocations; i++) {
         DXGK_ALLOCATIONINFO *info = &a->pAllocationInfo[i];
-        PA690_DUMMY al = ExAllocatePool2(POOL_FLAG_NON_PAGED, sizeof(*al), A690_TAG);
+        PA690_DUMMY al = (PA690_DUMMY)ExAllocatePool2(POOL_FLAG_NON_PAGED, sizeof(*al), A690_TAG);
         if (!al)
             return STATUS_NO_MEMORY;
         al->Tag = A690_TAG;
@@ -361,7 +361,6 @@ static NTSTATUS APIENTRY A690DescribeAllocation(HANDLE hAdapter,
         return STATUS_INVALID_PARAMETER;
     a->Width = 64;
     a->Height = 64;
-    a->Pitch = 256;
     a->Format = D3DDDIFMT_A8R8G8B8;
     return STATUS_SUCCESS;
 }
@@ -396,7 +395,7 @@ static NTSTATUS APIENTRY A690CreateContext(HANDLE hDevice, DXGKARG_CREATECONTEXT
     UNREFERENCED_PARAMETER(hDevice);
     if (!a)
         return STATUS_INVALID_PARAMETER;
-    c = ExAllocatePool2(POOL_FLAG_NON_PAGED, sizeof(*c), A690_TAG);
+    c = (PA690_DUMMY)ExAllocatePool2(POOL_FLAG_NON_PAGED, sizeof(*c), A690_TAG);
     if (!c)
         return STATUS_NO_MEMORY;
     c->Tag = A690_TAG;
@@ -511,7 +510,7 @@ static NTSTATUS APIENTRY A690CreateProcess(PVOID ctx, DXGKARG_CREATEPROCESS *a)
     UNREFERENCED_PARAMETER(ctx);
     if (!a)
         return STATUS_INVALID_PARAMETER;
-    p = ExAllocatePool2(POOL_FLAG_NON_PAGED, sizeof(*p), A690_TAG);
+    p = (PA690_DUMMY)ExAllocatePool2(POOL_FLAG_NON_PAGED, sizeof(*p), A690_TAG);
     if (!p)
         return STATUS_NO_MEMORY;
     p->Tag = A690_TAG;
