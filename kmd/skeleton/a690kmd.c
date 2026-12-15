@@ -43,8 +43,154 @@ static VOID A690Log2(const char *tag, ULONG_PTR v1, ULONG_PTR v2)
 #define A690_LEVELS 3u
 #define A690_GPU_REG_PA 0x03D00000ULL   /* SC8280XP GPU register aperture */
 #define A690_GPU_REG_SIZE 0x40000u
+#define A690_GCC_PAGE_PA 0x00171000ULL  /* GCC GPU page: GCC base 0x100000 + 0x71000 */
+#define A690_GPUCC_PA 0x03D90000ULL
+#define A690_GPUCC_SIZE 0x9000u
 
-/* Read-only hardware probe, gated by HKLM\...\Services\a690kmd\Parameters\ProbeGpu=1. */
+/* GCC GPU clock branches, offsets in the 0x171000 page (gcc-sc8280xp.c) */
+#define GCC_GPU_CFG_AHB_CBCR     0x004u
+#define GCC_GPU_MEMNOC_GFX_CBCR  0x010u
+#define GCC_GPU_SNOC_DVM_CBCR    0x020u
+#define GCC_DDRSS_GPU_AXI_CBCR   0x15cu
+/* GPUCC registers, byte offsets (gpucc-sc8280xp.c) */
+#define GPU_CC_CXO_AON_CBCR      0x1004u
+#define GPU_CC_AHB_CBCR          0x1078u
+#define GPU_CC_CX_GMU_CBCR       0x1098u
+#define GPU_CC_CXO_CBCR          0x109cu
+#define GPU_CC_CX_GDSCR          0x106cu
+#define GPU_CC_CX_GDS_HW_CTRL    0x1540u
+#define GPU_CC_HUB_AON_CBCR      0x1178u
+#define GPU_CC_SMMU_VOTE_CBCR    0x5000u
+#define GPU_CC_GX_GDSCR          0x100cu
+#define GPU_CC_GX_CLAMP_IO_CTRL  0x1508u
+
+#define A690_CBCR_ENABLE      0x1u
+#define A690_CBCR_CLK_OFF     0x80000000u
+#define A690_GDSC_SW_COLLAPSE 0x1u
+#define A690_GDSC_INIT_MASK   0xFFF006u
+#define A690_GDSC_INIT_VALUE  0x282000u
+#define A690_GDSC_PWR_ON      0x80000000u
+#define A690_GDSC_RETAIN_FF   0x800u
+
+static ULONG A690Rr(volatile UCHAR *base, ULONG off)
+{
+    return READ_REGISTER_ULONG((volatile ULONG *)(base + off));
+}
+
+static VOID A690Rw(volatile UCHAR *base, ULONG off, ULONG v)
+{
+    WRITE_REGISTER_ULONG((volatile ULONG *)(base + off), v);
+}
+
+/* Enable a clock branch and wait for CLK_OFF to clear (bounded ~1.5 ms). */
+static BOOLEAN A690BranchOn(volatile UCHAR *base, ULONG off)
+{
+    ULONG v = A690Rr(base, off);
+    ULONG i;
+
+    v = (v | A690_CBCR_ENABLE) & ~A690_CBCR_CLK_OFF;
+    A690Rw(base, off, v);
+    for (i = 0; i < 150; i++) {
+        if ((A690Rr(base, off) & A690_CBCR_CLK_OFF) == 0)
+            return TRUE;
+        KeStallExecutionProcessor(10);
+    }
+    return FALSE;
+}
+
+/* SC8280XP GPU CX power/clock sequence: Linux gpucc-sc8280xp.c + qcom clk gdsc.c. */
+static BOOLEAN A690GpuPowerUp(void)
+{
+    PHYSICAL_ADDRESS pa;
+    volatile UCHAR *gcc, *gpucc;
+    ULONG v, status, i;
+    BOOLEAN ok = FALSE;
+
+    pa.QuadPart = A690_GCC_PAGE_PA;
+    gcc = (volatile UCHAR *)MmMapIoSpaceEx(pa, PAGE_SIZE, PAGE_READWRITE | PAGE_NOCACHE);
+    pa.QuadPart = A690_GPUCC_PA;
+    gpucc = (volatile UCHAR *)MmMapIoSpaceEx(pa, A690_GPUCC_SIZE,
+                                             PAGE_READWRITE | PAGE_NOCACHE);
+    if (!gcc || !gpucc) {
+        A690Log2("gpu power map failed", (ULONG_PTR)gcc, (ULONG_PTR)gpucc);
+        goto out;
+    }
+
+    /* 1. GCC GPU clocks: CFG AHB must be alive before GPUCC is touched. */
+    A690Log2("gcc cfg_ahb before", A690Rr(gcc, GCC_GPU_CFG_AHB_CBCR), 0);
+    v = A690Rr(gcc, GCC_GPU_CFG_AHB_CBCR);
+    if ((v & A690_CBCR_ENABLE) == 0)
+        A690Rw(gcc, GCC_GPU_CFG_AHB_CBCR,
+               (v | A690_CBCR_ENABLE) & ~A690_CBCR_CLK_OFF);
+    for (i = 0; i < 150; i++) {
+        v = A690Rr(gcc, GCC_GPU_CFG_AHB_CBCR);
+        if ((v & A690_CBCR_CLK_OFF) == 0)
+            break;
+        KeStallExecutionProcessor(10);
+    }
+    A690Log2("gcc cfg_ahb after", v, 0);
+    if (v & A690_CBCR_CLK_OFF) {
+        A690Log2("gcc gpu ahb still off, abort", 0, 0);
+        goto out;
+    }
+    A690BranchOn(gcc, GCC_GPU_MEMNOC_GFX_CBCR);
+    A690BranchOn(gcc, GCC_GPU_SNOC_DVM_CBCR);
+    A690BranchOn(gcc, GCC_DDRSS_GPU_AXI_CBCR);
+    A690Log2("gcc memnoc/snoc", A690Rr(gcc, GCC_GPU_MEMNOC_GFX_CBCR),
+             A690Rr(gcc, GCC_GPU_SNOC_DVM_CBCR));
+    A690Log2("gcc ddrss_gpu_axi", A690Rr(gcc, GCC_DDRSS_GPU_AXI_CBCR), 0);
+
+    /* 2. CX GDSC: init timing fields, release SW collapse, poll GDS_HW_CTRL.PWR_ON. */
+    v = A690Rr(gpucc, GPU_CC_CX_GDSCR);
+    A690Log2("cx gdscr before", v, A690Rr(gpucc, GPU_CC_CX_GDS_HW_CTRL));
+    if (v & A690_GDSC_SW_COLLAPSE) {
+        v = (v & ~A690_GDSC_INIT_MASK) | A690_GDSC_INIT_VALUE;
+        A690Rw(gpucc, GPU_CC_CX_GDSCR, v);
+        v = A690Rr(gpucc, GPU_CC_CX_GDSCR) & ~A690_GDSC_SW_COLLAPSE;
+        A690Rw(gpucc, GPU_CC_CX_GDSCR, v);
+        KeStallExecutionProcessor(1);
+    }
+    status = 0;
+    for (i = 0; i < 150; i++) {
+        status = A690Rr(gpucc, GPU_CC_CX_GDS_HW_CTRL);
+        if (status & A690_GDSC_PWR_ON)
+            break;
+        KeStallExecutionProcessor(10);
+    }
+    A690Log2("cx gds hw_ctrl", status, A690Rr(gpucc, GPU_CC_CX_GDSCR));
+    if ((status & A690_GDSC_PWR_ON) == 0) {
+        A690Log2("cx gdsc power on timeout", status, 0);
+        goto out;
+    }
+    A690Rw(gpucc, GPU_CC_CX_GDSCR, A690Rr(gpucc, GPU_CC_CX_GDSCR) | A690_GDSC_RETAIN_FF);
+
+    /* 3. GPUCC CX clocks: CXO, AHB, CX_GMU, HUB AON, SMMU vote. */
+    A690Log2("cxo_cbcr/hub_aon", A690Rr(gpucc, GPU_CC_CXO_CBCR),
+             A690Rr(gpucc, GPU_CC_HUB_AON_CBCR));
+    A690BranchOn(gpucc, GPU_CC_CXO_CBCR);
+    A690BranchOn(gpucc, GPU_CC_AHB_CBCR);
+    A690BranchOn(gpucc, GPU_CC_CX_GMU_CBCR);
+    A690BranchOn(gpucc, GPU_CC_HUB_AON_CBCR);
+    A690BranchOn(gpucc, GPU_CC_SMMU_VOTE_CBCR);
+    A690Log2("cx_gmu_cbcr", A690Rr(gpucc, GPU_CC_CX_GMU_CBCR), 0);
+    A690Log2("cxo_cbcr after", A690Rr(gpucc, GPU_CC_CXO_CBCR),
+             A690Rr(gpucc, GPU_CC_SMMU_VOTE_CBCR));
+    A690Log2("gx gdscr/clamp", A690Rr(gpucc, GPU_CC_GX_GDSCR),
+             A690Rr(gpucc, GPU_CC_GX_CLAMP_IO_CTRL));
+    ok = TRUE;
+out:
+    if (gpucc)
+        MmUnmapIoSpace((PVOID)gpucc, A690_GPUCC_SIZE);
+    if (gcc)
+        MmUnmapIoSpace((PVOID)gcc, PAGE_SIZE);
+    return ok;
+}
+
+/*
+ * Hardware probe, gated by Services\a690kmd\Parameters\ProbeGpu:
+ *   1 = read-only register read (MMIO map / unmap)
+ *   2 = GPUCC/CX GDSC power-up sequence, then register read
+ */
 static VOID A690ProbeGpu(VOID)
 {
     RTL_QUERY_REGISTRY_TABLE q[2];
@@ -60,8 +206,12 @@ static VOID A690ProbeGpu(VOID)
     if (!NT_SUCCESS(RtlQueryRegistryValues(
             RTL_REGISTRY_ABSOLUTE,
             L"\\Registry\\Machine\\SYSTEM\\CurrentControlSet\\Services\\a690kmd\\Parameters",
-            q, NULL, NULL)) || probe != 1) {
+            q, NULL, NULL)) || probe == 0) {
         return;
+    }
+    if (probe >= 2) {
+        BOOLEAN ok = A690GpuPowerUp();
+        A690Log2("gpu powerup ok", ok ? 1 : 0, probe);
     }
 
     pa.QuadPart = A690_GPU_REG_PA;
