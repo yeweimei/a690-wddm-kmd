@@ -133,7 +133,7 @@ function Resolve-MsvcBin {
             Sort-Object -Property @{ Expression = { [version]$_.Name } } -Descending)
         foreach ($dir in $dirs) {
             foreach ($hostArch in @('Hostx64', 'Hostarm64')) {
-                $bin = Join-Path $dir.FullName "$hostArch\arm64"
+                $bin = Join-Path $dir.FullName "bin\$hostArch\arm64"
                 if (Test-Path -LiteralPath (Join-Path $bin 'cl.exe')) {
                     return $bin
                 }
@@ -146,7 +146,7 @@ No MSVC ARM64 cross compiler was found (Hostx64\arm64\cl.exe).
 Install Visual Studio 2022 Build Tools with:
   Microsoft.VisualStudio.Workload.VCTools
   Microsoft.VisualStudio.Component.VC.Tools.ARM64
-or pass -MsvcBin pointing at the ...\VC\Tools\MSVC\<ver>\Hostx64\arm64 directory.
+or pass -MsvcBin pointing at the ...\VC\Tools\MSVC\<ver>\bin\Hostx64\arm64 directory.
 "@
 }
 
