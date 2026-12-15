@@ -8,12 +8,6 @@
 #include <ntstrsafe.h>
 #include <dispmprt.h>
 
-#ifdef __cplusplus
-extern "C"
-#endif
-NTSTATUS DxgkInitialize(PDRIVER_OBJECT DriverObject, PUNICODE_STRING RegistryPath,
-                        PDRIVER_INITIALIZATION_DATA InitializationData);
-
 #define A690_TAG 'D69A'
 #define A690_NODE_COUNT 1u
 #define A690_APERTURE_ID 1u
