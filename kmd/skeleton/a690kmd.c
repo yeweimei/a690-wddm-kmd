@@ -670,6 +670,9 @@ static NTSTATUS APIENTRY A690PowerRuntimeControlRequest(HANDLE hAdapter, LPCGUID
     return STATUS_NOT_SUPPORTED;
 }
 
+#ifdef __cplusplus
+extern "C"
+#endif
 NTSTATUS
 DriverEntry(
     _In_ PDRIVER_OBJECT DriverObject,

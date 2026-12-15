@@ -240,7 +240,7 @@ $inc = @(
 $obj = Join-Path $objDir 'a690kmd.obj'
 $pdb = Join-Path $OutDir 'a690kmd.pdb'
 $clArgs = @(
-    '/nologo', '/c', '/kernel', '/Zi', '/W4', '/WX', '/O2', '/Oy-', '/GS-', '/Gy', '/GF',
+    '/nologo', '/c', '/TP', '/kernel', '/Zi', '/W4', '/WX', '/O2', '/Oy-', '/GS-', '/Gy', '/GF',
     '/Zp8', '/Zc:wchar_t-', '/Zc:forScope', '/Zc:inline', '/fp:precise',
     '/wd4146', '/wd4214', '/wd4201', '/wd4324', '/FS', "/Fd$pdb"
 ) + ($defs | ForEach-Object { "/D$_" }) + ($inc | ForEach-Object { "/I$_" })
