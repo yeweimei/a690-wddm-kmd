@@ -36,6 +36,25 @@ jobs:
           path: ${{ runner.temp }}/kmd-wdk
           key: kmd-wdk-windows-10.0.26100.6584
 
+      - name: Ensure VS ARM64 toolchain
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vsPath = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          $hasArm64 = $false
+          Get-ChildItem "$vsPath\VC\Tools\MSVC" -Directory -ErrorAction SilentlyContinue | ForEach-Object {
+            if (Test-Path "$($_.FullName)\bin\Hostx64\arm64\cl.exe") { $hasArm64 = $true }
+          }
+          if (-not $hasArm64) {
+            Write-Host "Installing VS ARM64 toolchain components..."
+            $installer = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vs_installer.exe"
+            & $installer modify --installPath "$vsPath" `
+              --add Microsoft.VisualStudio.Component.VC.Tools.ARM64 `
+              --quiet --norestart
+            if ($LASTEXITCODE -ne 0 -and $LASTEXITCODE -ne 3010) { throw "VS ARM64 install failed ($LASTEXITCODE)" }
+          }
+
       - name: Build ARM64 KMD skeleton
         shell: pwsh
         run: |
