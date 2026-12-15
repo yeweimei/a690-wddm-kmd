@@ -261,7 +261,7 @@ $linkArgs = @(
     "/LIBPATH:$wdkLib", "/LIBPATH:$wdfLib",
     "/OUT:$sysPath", "/PDB:$pdb", "/MAP:$(Join-Path $OutDir 'a690kmd.map')"
 ) + @($obj) + @(
-    'BufferOverflowFastFailK.lib', 'ntoskrnl.lib', 'hal.lib', 'displib.lib', 'ntstrsafe.lib'
+    'BufferOverflowFastFailK.lib', 'BufferOverflowK.lib', 'ntoskrnl.lib', 'hal.lib', 'displib.lib', 'ntstrsafe.lib', 'libcntpr.lib'
 )
 
 Write-Host "Linking $sysPath"
