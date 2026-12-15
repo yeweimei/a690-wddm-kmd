@@ -21,6 +21,6 @@ Phase 0：资料调研、参考实现对照、构建/测试环境和恢复方案
 - Linux 参考：`drivers/gpu/drm/msm/adreno`（A690 自 6.5）、MateBook E Go Linux DTS/显示移植
 
 ## 安全约束
-- 测试机为唯一目标机：任何 KMD 安装/替换前必须完成备份、恢复点与 WinPE/回滚路径验证。
+- 测试机为纯测试机、数据不重要（可随时重装）；KMD 安装/替换前保留最小可回退手段（原驱动 INF/安装包或重装路径）即可，不做大量备份。
 - 先测试签名（testsigning + Secure Boot off 已满足），生产分发另走 EV + attestation。
 - 参考代码许可证需先评估，禁止直接复制 AGPL/GPL 代码进非兼容许可证模块。

@@ -1,0 +1,99 @@
+name: kmd-build
+
+on:
+  push:
+    paths:
+      - 'kmd/skeleton/**'
+      - '.github/workflows/kmd-build.yml'
+  pull_request:
+    paths:
+      - 'kmd/skeleton/**'
+      - '.github/workflows/kmd-build.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: kmd-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-arm64:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env:
+      WDK_VERSION: 10.0.26100.6584
+      KIT_VERSION: 10.0.26100.0
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Cache WDK/SDK NuGet packages
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/kmd-wdk
+          key: kmd-wdk-windows-10.0.26100.6584
+
+      - name: Build ARM64 KMD skeleton
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          & "$env:GITHUB_WORKSPACE\kmd\skeleton\build.ps1" `
+            -OutDir "$env:GITHUB_WORKSPACE\kmd\skeleton\out" `
+            -PackagesDir "$env:RUNNER_TEMP\kmd-wdk" `
+            -WdkVersion $env:WDK_VERSION `
+            -KitVersion $env:KIT_VERSION
+
+      - name: Verify package outputs
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $pkg = Join-Path $env:GITHUB_WORKSPACE 'kmd\skeleton\out\package'
+          $required = @('a690kmd.sys', 'a690kmd.inf', 'a690kmd.cat')
+          foreach ($name in $required) {
+            $path = Join-Path $pkg $name
+            if (-not (Test-Path -LiteralPath $path)) {
+              throw "Missing build artifact: $path"
+            }
+            if ((Get-Item -LiteralPath $path).Length -le 0) {
+              throw "Empty build artifact: $path"
+            }
+          }
+
+          # Confirm the linker produced an ARM64 PE image (machine 0xAA64).
+          $bytes = [IO.File]::ReadAllBytes((Join-Path $pkg 'a690kmd.sys'))
+          if ($bytes.Length -lt 0x40) { throw 'a690kmd.sys is too small' }
+          $peOffset = [BitConverter]::ToInt32($bytes, 0x3C)
+          if ([BitConverter]::ToUInt32($bytes, $peOffset) -ne 0x00004550) {
+            throw 'a690kmd.sys is not a PE file'
+          }
+          $machine = [BitConverter]::ToUInt16($bytes, $peOffset + 4)
+          if ($machine -ne 0xAA64) {
+            throw ("a690kmd.sys PE machine is 0x{0:X4}, expected 0xAA64 (ARM64)" -f $machine)
+          }
+
+          $infText = Get-Content -LiteralPath (Join-Path $pkg 'a690kmd.inf') -Raw
+          if ($infText -notmatch 'NTarm64\.10\.0\.\.\.19041') {
+            throw 'Stamped INF does not contain the expected NTarm64 manufacturer section'
+          }
+          if ($infText -match '\$ARCH\$') {
+            throw 'Stamped INF still contains the $ARCH$ placeholder'
+          }
+
+          Get-ChildItem -LiteralPath $pkg | ForEach-Object {
+            $hash = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash
+            '{0,-16} {1,9} {2}' -f $_.Name, $_.Length, $hash
+          }
+
+      - name: Upload ARM64 skeleton package
+        uses: actions/upload-artifact@v4
+        with:
+          name: a690kmd-arm64-skeleton
+          path: |
+            kmd/skeleton/out/package/a690kmd.sys
+            kmd/skeleton/out/package/a690kmd.inf
+            kmd/skeleton/out/package/a690kmd.cat
+          if-no-files-found: error
+          retention-days: 14

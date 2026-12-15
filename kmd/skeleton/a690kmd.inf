@@ -1,0 +1,67 @@
+; a690kmd.inf - INF template for the Phase 0 A690 KMD skeleton.
+;
+; This template is stamped by build.ps1 (NT$ARCH$ -> NTarm64).
+;
+; SAFETY: the skeleton binds to a root-enumerated test device (ROOT\A690KMD),
+; NOT to the ACPI GPU device.  Installing it therefore does not replace
+; qcdxkm8280.sys and does not touch the display/GPU stack.
+;
+; Phase 1 note: when the real KMD is ready and backups/rollback are verified,
+; switch the model hardware ID to the target GPU, e.g.
+;   ACPI\VEN_QCOM&DEV_0636
+; (full ID on the test machine:
+;  ACPI\VEN_QCOM&DEV_0636&SUBSYS_QRD08280&REV_1823).
+; Do not do that with this skeleton: it does not implement the WDDM DDIs yet.
+
+[Version]
+Signature   = "$Windows NT$"
+Class       = System
+ClassGuid   = {4D36E97D-E325-11CE-BFC1-08002BE10318}
+Provider    = %Provider%
+DriverVer   = 12/15/2026,0.0.0.1
+CatalogFile = a690kmd.cat
+PnpLockdown = 1
+
+[DestinationDirs]
+DefaultDestDir = 13
+
+[SourceDisksNames]
+1 = %DiskName%,,,""
+
+[SourceDisksFiles]
+a690kmd.sys = 1
+
+[Manufacturer]
+%Provider% = A690Kmd, NT$ARCH$.10.0...19041
+
+[A690Kmd.NT$ARCH$.10.0...19041]
+%DeviceDesc% = A690Kmd_Inst, ROOT\A690KMD
+
+[A690Kmd_Inst]
+CopyFiles = A690Kmd_CopyFiles
+
+[A690Kmd_CopyFiles]
+a690kmd.sys
+
+[A690Kmd_Inst.Services]
+AddService = a690kmd, %SPSVCINST_ASSOCSERVICE%, A690Kmd_Service
+
+[A690Kmd_Service]
+DisplayName    = %ServiceDesc%
+ServiceType    = 1               ; SERVICE_KERNEL_DRIVER
+StartType      = 3               ; SERVICE_DEMAND_START
+ErrorControl   = 1               ; SERVICE_ERROR_NORMAL
+ServiceBinary  = %13%\a690kmd.sys
+
+[A690Kmd_Inst.Wdf]
+KmdfService = a690kmd, A690Kmd_Wdf
+
+[A690Kmd_Wdf]
+KmdfLibraryVersion = 1.35
+
+[Strings]
+SPSVCINST_ASSOCSERVICE = 0x00000002
+Provider    = "A690 WDDM KMD Project"
+DiskName    = "A690 KMD Phase 0 skeleton"
+DeviceDesc  = "A690 KMD skeleton (root-enumerated test device)"
+ServiceDesc = "A690 KMD Phase 0 skeleton"

@@ -27,7 +27,7 @@
 - [ ] 建立项目目录、规划、文档（本次完成）
 - [ ] W1 参考实现对照（A650 elish / A740 Sharky / A740 S23 / MS samples / Linux A690）
 - [ ] W2 在 CI 上编译 WDK ARM64 最小驱动/官方 KMDOD 或 render-only 骨架并确认可加载（testsigning）
-- [ ] W3 测试机资产备份：驱动包、固件、ACPI/PNP 信息、恢复脚本；确认 WinPE/系统还原可用
+- [ ] W3 测试机轻量清点：GPU PnP、驱动/固件版本与路径、ACPI 资源、当前 testsigning/Vulkan 状态；不做大文件备份
 - [ ] W4/W5 技术预研：A690 上电/GMU/SMMU 寄存器序列与 `tu_knl_wddm.cc` 接口梳理
 - [ ] **Gate 0**：完成上述文档与 PoC 编译/加载；明确许可证与工作量后再进入 Phase 1
 
@@ -57,7 +57,7 @@
 
 | 风险 | 应对 |
 |---|---|
-| 替换唯一显示驱动导致黑屏/无法启动 | 测试机已有 testsigning/Secure Boot off；先完成备份、系统还原点、WinPE 恢复 U 盘；首次安装只做可启动最小骨架 |
+| 替换唯一显示驱动导致黑屏/无法启动 | 测试机可重装系统；仍先做最小回滚手段与轻量设备清单；首次安装只做可启动最小骨架 |
 | 第三方 KMD 与 vendor KMD 无法共存 | 同一 ACPI 设备仅一个 function driver；先在测试机断开 vendor 驱动加载，保留安装包/INF 一键回退 |
 | 错误寄存器操作触发 BSOD/WHEA | 先读参考代码与 Linux msm 寄存器序列；分模块开关；每步可回滚；避免在主力机做高风险实验 |
 | 显示移植工作量超大 | 先 Phase 2 完成渲染-only 验证；显示按 Linux 参考分块（DPU/DSI/DSC/panel）移植，必要时使用 BasicDisplay 过渡 |
