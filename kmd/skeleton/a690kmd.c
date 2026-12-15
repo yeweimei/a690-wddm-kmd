@@ -1,109 +1,673 @@
-// A690 WDDM KMD - Phase 0 skeleton (minimal WDM, hardware-free).
+// A690 WDDM KMD - Phase 1 minimal WDDM skeleton (hardware-free).
 //
-// This proves the ARM64 WDK NuGet + MSVC cross-build + test-signing + load/unload
-// pipeline. It binds to a root-enumerated test device (ROOT\A690KMD), does NOT
-// register with Dxgkrnl and does NOT touch the real GPU/ACPI device.
+// Goal: register with Dxgkrnl (WDDM 2.0, render-only, no display), let the
+// adapter start on the root-enumerated test device ROOT\A690KMD. No GPU
+// registers/firmware are touched yet.
 
 #include <ntddk.h>
+#include <d3dkmddi.h>
+#include <dispmprt.h>
 
-#define A690KMD_TAG 'D69A'
+#define A690_TAG 'D69A'
+#define A690_NODE_COUNT 1u
+#define A690_APERTURE_ID 1u
+#define A690_APERTURE_SIZE (512u * 1024u * 1024u)
+#define A690_PAGING_BUF_SIZE 0x10000u
+#define A690_VA_BITS 39u
+#define A690_LEVELS 3u
 
-DRIVER_INITIALIZE DriverEntry;
-DRIVER_ADD_DEVICE A690KmdAddDevice;
+typedef struct _A690_ADAPTER {
+    DXGKRNL_INTERFACE Dxgk;
+    DXGK_START_INFO StartInfo;
+    PDEVICE_OBJECT Pdo;
+    BOOLEAN Started;
+} A690_ADAPTER, *PA690_ADAPTER;
 
-typedef struct _A690KMD_DEVICE_EXTENSION {
-    PDEVICE_OBJECT LowerDevice;
-} A690KMD_DEVICE_EXTENSION, *PA690KMD_DEVICE_EXTENSION;
+typedef struct _A690_DUMMY {
+    ULONG Tag;
+} A690_DUMMY, *PA690_DUMMY;
 
-static NTSTATUS
-A690KmdUnsupported(PDEVICE_OBJECT DeviceObject, PIRP Irp)
+static NTSTATUS APIENTRY A690AddDevice(PDEVICE_OBJECT pdo, PVOID *ctx)
 {
-    UNREFERENCED_PARAMETER(DeviceObject);
-    Irp->IoStatus.Status = STATUS_INVALID_DEVICE_REQUEST;
-    Irp->IoStatus.Information = 0;
-    IoCompleteRequest(Irp, IO_NO_INCREMENT);
-    return STATUS_INVALID_DEVICE_REQUEST;
-}
-
-static NTSTATUS
-A690KmdCreateClose(PDEVICE_OBJECT DeviceObject, PIRP Irp)
-{
-    UNREFERENCED_PARAMETER(DeviceObject);
-    Irp->IoStatus.Status = STATUS_SUCCESS;
-    Irp->IoStatus.Information = 0;
-    IoCompleteRequest(Irp, IO_NO_INCREMENT);
+    PA690_ADAPTER a = ExAllocatePool2(POOL_FLAG_NON_PAGED, sizeof(*a), A690_TAG);
+    if (!a)
+        return STATUS_NO_MEMORY;
+    RtlZeroMemory(a, sizeof(*a));
+    a->Pdo = pdo;
+    *ctx = a;
     return STATUS_SUCCESS;
 }
 
-static NTSTATUS
-A690KmdPnP(PDEVICE_OBJECT DeviceObject, PIRP Irp)
+static NTSTATUS APIENTRY A690StartDevice(PVOID ctx, PDXGK_START_INFO start,
+                                         PDXGKRNL_INTERFACE dxgk,
+                                         PULONG sources, PULONG children)
 {
-    PA690KMD_DEVICE_EXTENSION ext =
-        (PA690KMD_DEVICE_EXTENSION)DeviceObject->DeviceExtension;
-    PIO_STACK_LOCATION stack = IoGetCurrentIrpStackLocation(Irp);
+    PA690_ADAPTER a = ctx;
+    a->StartInfo = *start;
+    a->Dxgk = *dxgk;
+    *sources = 0;   /* render-only for now */
+    *children = 0;
+    a->Started = TRUE;
+    DbgPrint("A690KMD: WDDM adapter started (LUID=%08x:%08x)\n",
+             start->AdapterLuid.HighPart, start->AdapterLuid.LowPart);
+    return STATUS_SUCCESS;
+}
 
-    switch (stack->MinorFunction) {
-    case IRP_MN_START_DEVICE:
-        IoSkipCurrentIrpStackLocation(Irp);
-        return IoCallDriver(ext->LowerDevice, Irp);
+static NTSTATUS APIENTRY A690StopDevice(PVOID ctx)
+{
+    UNREFERENCED_PARAMETER(ctx);
+    return STATUS_SUCCESS;
+}
 
-    case IRP_MN_REMOVE_DEVICE:
-        IoSkipCurrentIrpStackLocation(Irp);
-        {
-            NTSTATUS status = IoCallDriver(ext->LowerDevice, Irp);
-            IoDetachDevice(ext->LowerDevice);
-            IoDeleteDevice(DeviceObject);
-            return status;
-        }
+static NTSTATUS APIENTRY A690RemoveDevice(PVOID ctx)
+{
+    PA690_ADAPTER a = ctx;
+    if (a)
+        ExFreePoolWithTag(a, A690_TAG);
+    return STATUS_SUCCESS;
+}
 
-    default:
-        Irp->IoStatus.Status = STATUS_SUCCESS;
-        Irp->IoStatus.Information = 0;
-        IoCompleteRequest(Irp, IO_NO_INCREMENT);
+static NTSTATUS APIENTRY A690DispatchIoRequest(PVOID ctx, ULONG source,
+                                               PVIDEO_REQUEST_PACKET vrp)
+{
+    UNREFERENCED_PARAMETER(ctx);
+    UNREFERENCED_PARAMETER(source);
+    UNREFERENCED_PARAMETER(vrp);
+    return STATUS_SUCCESS;
+}
+
+static BOOLEAN APIENTRY A690InterruptRoutine(PVOID ctx, ULONG message)
+{
+    UNREFERENCED_PARAMETER(ctx);
+    UNREFERENCED_PARAMETER(message);
+    return FALSE;
+}
+
+static VOID APIENTRY A690DpcRoutine(PVOID ctx)
+{
+    UNREFERENCED_PARAMETER(ctx);
+}
+
+static NTSTATUS APIENTRY A690QueryChildRelations(PVOID ctx,
+                                                 PDXGK_CHILD_DESCRIPTOR rel,
+                                                 ULONG size)
+{
+    UNREFERENCED_PARAMETER(ctx);
+    UNREFERENCED_PARAMETER(rel);
+    UNREFERENCED_PARAMETER(size);
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS APIENTRY A690QueryChildStatus(PVOID ctx, PDXGK_CHILD_STATUS status,
+                                              BOOLEAN nonDestructive)
+{
+    UNREFERENCED_PARAMETER(ctx);
+    UNREFERENCED_PARAMETER(status);
+    UNREFERENCED_PARAMETER(nonDestructive);
+    return STATUS_NOT_SUPPORTED;
+}
+
+static NTSTATUS APIENTRY A690QueryDeviceDescriptor(PVOID ctx, ULONG childUid,
+                                                   PDXGK_DEVICE_DESCRIPTOR desc)
+{
+    UNREFERENCED_PARAMETER(ctx);
+    UNREFERENCED_PARAMETER(childUid);
+    UNREFERENCED_PARAMETER(desc);
+    return STATUS_MONITOR_NO_DESCRIPTOR;
+}
+
+static NTSTATUS APIENTRY A690SetPowerState(PVOID ctx, ULONG uid,
+                                           DEVICE_POWER_STATE state,
+                                           POWER_ACTION action)
+{
+    UNREFERENCED_PARAMETER(ctx);
+    UNREFERENCED_PARAMETER(uid);
+    UNREFERENCED_PARAMETER(state);
+    UNREFERENCED_PARAMETER(action);
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS APIENTRY A690NotifyAcpiEvent(PVOID ctx, DXGK_EVENT_TYPE type,
+                                             ULONG event, PVOID arg,
+                                             PULONG req)
+{
+    UNREFERENCED_PARAMETER(ctx);
+    UNREFERENCED_PARAMETER(type);
+    UNREFERENCED_PARAMETER(event);
+    UNREFERENCED_PARAMETER(arg);
+    if (req)
+        *req = 0;
+    return STATUS_SUCCESS;
+}
+
+static VOID APIENTRY A690ResetDevice(PVOID ctx)
+{
+    UNREFERENCED_PARAMETER(ctx);
+}
+
+static VOID APIENTRY A690Unload(VOID)
+{
+}
+
+static NTSTATUS APIENTRY A690QueryInterface(PVOID ctx, PQUERY_INTERFACE qi)
+{
+    UNREFERENCED_PARAMETER(ctx);
+    UNREFERENCED_PARAMETER(qi);
+    return STATUS_NOT_SUPPORTED;
+}
+
+static VOID APIENTRY A690ControlEtwLogging(BOOLEAN enable, ULONG flags, UCHAR level)
+{
+    UNREFERENCED_PARAMETER(enable);
+    UNREFERENCED_PARAMETER(flags);
+    UNREFERENCED_PARAMETER(level);
+}
+
+static NTSTATUS APIENTRY A690QueryAdapterInfo(HANDLE hAdapter,
+                                              const DXGKARG_QUERYADAPTERINFO *q)
+{
+    UNREFERENCED_PARAMETER(hAdapter);
+    if (!q)
+        return STATUS_INVALID_PARAMETER;
+
+    switch (q->Type) {
+    case DXGKQAITYPE_DRIVERCAPS: {
+        DXGK_DRIVERCAPS caps;
+        if (q->OutputDataSize < FIELD_OFFSET(DXGK_DRIVERCAPS, WDDMVersion) +
+                                  sizeof(caps.WDDMVersion))
+            return STATUS_BUFFER_TOO_SMALL;
+        RtlZeroMemory(&caps, sizeof(caps));
+        caps.HighestAcceptableAddress.QuadPart = 0xFFFFFFFFFull; /* 36-bit OAS */
+        caps.MaxAllocationListSlotId = 16;
+        caps.ApertureSegmentCommitLimit = A690_APERTURE_SIZE;
+        caps.PresentationCaps.SupportSoftwareDeviceBitmaps = 1;
+        caps.PresentationCaps.NoScreenToScreenBlt = 1;
+        caps.PresentationCaps.NoOverlapScreenBlt = 1;
+        caps.PresentationCaps.MaxTextureWidthShift = 3;
+        caps.PresentationCaps.MaxTextureHeightShift = 3;
+        caps.FlipCaps.FlipOnVSyncMmIo = 1;
+        caps.SchedulingCaps.MultiEngineAware = 0;
+        caps.SchedulingCaps.PreemptionAware = 1;
+        caps.SchedulingCaps.CancelCommandAware = 1;
+        caps.MemoryManagementCaps.VirtualAddressingSupported = 1;
+        caps.MemoryManagementCaps.GpuMmuSupported = 1;
+        caps.MemoryManagementCaps.PagingNode = 0;
+        caps.GpuEngineTopology.NbAsymetricProcessingNodes = A690_NODE_COUNT;
+        caps.WDDMVersion = DXGKDDI_WDDMv2;
+        caps.PreemptionCaps.GraphicsPreemptionGranularity =
+            D3DKMDT_GRAPHICS_PREEMPTION_DMA_BUFFER_BOUNDARY;
+        caps.PreemptionCaps.ComputePreemptionGranularity =
+            D3DKMDT_COMPUTE_PREEMPTION_DMA_BUFFER_BOUNDARY;
+        caps.SupportNonVGA = TRUE;
+        caps.SupportPerEngineTDR = TRUE;
+        RtlZeroMemory(q->pOutputData, q->OutputDataSize);
+        RtlCopyMemory(q->pOutputData, &caps,
+                      min(q->OutputDataSize, (UINT)sizeof(caps)));
         return STATUS_SUCCESS;
     }
-}
 
-static VOID
-A690KmdUnload(PDRIVER_OBJECT DriverObject)
-{
-    UNREFERENCED_PARAMETER(DriverObject);
-    DbgPrint("A690KMD: unloaded\n");
-}
-
-NTSTATUS
-A690KmdAddDevice(
-    _In_ PDRIVER_OBJECT DriverObject,
-    _In_ PDEVICE_OBJECT PhysicalDeviceObject
-)
-{
-    PDEVICE_OBJECT fdo = NULL;
-    PA690KMD_DEVICE_EXTENSION ext;
-    NTSTATUS status;
-
-    status = IoCreateDevice(DriverObject,
-                            sizeof(A690KMD_DEVICE_EXTENSION),
-                            NULL,
-                            FILE_DEVICE_UNKNOWN,
-                            FILE_DEVICE_SECURE_OPEN,
-                            FALSE,
-                            &fdo);
-    if (!NT_SUCCESS(status)) {
-        DbgPrint("A690KMD: IoCreateDevice failed: 0x%08X\n", (unsigned int)status);
-        return status;
+    case DXGKQAITYPE_QUERYSEGMENT4: {
+        DXGK_QUERYSEGMENTOUT4 *o = (DXGK_QUERYSEGMENTOUT4 *)q->pOutputData;
+        DXGK_SEGMENTDESCRIPTOR4 *d;
+        if (q->OutputDataSize < sizeof(*o))
+            return STATUS_BUFFER_TOO_SMALL;
+        if (o->pSegmentDescriptor == NULL) {
+            o->NbSegment = 1;
+            if (o->SegmentDescriptorStride == 0)
+                o->SegmentDescriptorStride = sizeof(DXGK_SEGMENTDESCRIPTOR4);
+            return STATUS_SUCCESS;
+        }
+        if (o->SegmentDescriptorStride < sizeof(DXGK_SEGMENTDESCRIPTOR4))
+            return STATUS_BUFFER_TOO_SMALL;
+        d = (DXGK_SEGMENTDESCRIPTOR4 *)o->pSegmentDescriptor;
+        RtlZeroMemory(d, o->SegmentDescriptorStride);
+        d->Flags.Aperture = 1;
+        d->BaseAddress.QuadPart = 0;
+        d->Size = A690_APERTURE_SIZE;
+        d->CommitLimit = A690_APERTURE_SIZE;
+        o->NbSegment = 1;
+        o->PagingBufferSegmentId = A690_APERTURE_ID;
+        o->PagingBufferSize = A690_PAGING_BUF_SIZE;
+        o->PagingBufferPrivateDataSize = 0;
+        return STATUS_SUCCESS;
     }
 
-    ext = (PA690KMD_DEVICE_EXTENSION)fdo->DeviceExtension;
-    ext->LowerDevice = IoAttachDeviceToDeviceStack(fdo, PhysicalDeviceObject);
-    if (!ext->LowerDevice) {
-        IoDeleteDevice(fdo);
-        return STATUS_NO_SUCH_DEVICE;
+    case DXGKQAITYPE_GPUMMUCAPS: {
+        DXGK_GPUMMUCAPS caps;
+        if (q->OutputDataSize < FIELD_OFFSET(DXGK_GPUMMUCAPS, PageTableLevelCount) +
+                                  sizeof(UINT))
+            return STATUS_BUFFER_TOO_SMALL;
+        RtlZeroMemory(&caps, sizeof(caps));
+        caps.ReadOnlyMemorySupported = 1;
+        caps.NoExecuteMemorySupported = 1;
+        caps.PageTableUpdateMode = DXGK_PAGETABLEUPDATE_CPU_VIRTUAL;
+        caps.VirtualAddressBitCount = A690_VA_BITS;
+        caps.PageTableLevelCount = A690_LEVELS;
+        RtlCopyMemory(q->pOutputData, &caps,
+                      min(q->OutputDataSize, (UINT)sizeof(caps)));
+        return STATUS_SUCCESS;
     }
 
-    fdo->Flags |= DO_BUFFERED_IO | DO_POWER_PAGABLE;
-    fdo->Flags &= ~DO_DEVICE_INITIALIZING;
-    DbgPrint("A690KMD: Phase 0 WDM skeleton attached\n");
+    case DXGKQAITYPE_PAGETABLELEVELDESC: {
+        const DXGK_QUERYPAGETABLELEVELDESCIN *in =
+            (const DXGK_QUERYPAGETABLELEVELDESCIN *)q->pInputData;
+        DXGK_PAGE_TABLE_LEVEL_DESC *d =
+            (DXGK_PAGE_TABLE_LEVEL_DESC *)q->pOutputData;
+        if (q->OutputDataSize < sizeof(*d) || !in ||
+            q->InputDataSize < sizeof(*in) || in->LevelIndex >= A690_LEVELS)
+            return STATUS_INVALID_PARAMETER;
+        RtlZeroMemory(d, sizeof(*d));
+        d->PageTableIndexBitCount = 9;
+        d->PageTableSegmentId = A690_APERTURE_ID;
+        d->PagingProcessPageTableSegmentId = A690_APERTURE_ID;
+        d->PageTableSizeInBytes = 4096;
+        d->PageTableAlignmentInBytes = 4096;
+        return STATUS_SUCCESS;
+    }
+
+    case DXGKQAITYPE_PHYSICALADAPTERCAPS: {
+        PA690_ADAPTER a = (PA690_ADAPTER)hAdapter;
+        DXGK_PHYSICALADAPTERCAPS caps;
+        if (q->OutputDataSize < FIELD_OFFSET(DXGK_PHYSICALADAPTERCAPS, Flags) +
+                                  sizeof(caps.Flags))
+            return STATUS_BUFFER_TOO_SMALL;
+        RtlZeroMemory(&caps, sizeof(caps));
+        caps.NumExecutionNodes = A690_NODE_COUNT;
+        caps.PagingNodeIndex = 0;
+        caps.DxgkPhysicalAdapterHandle = a ? a->Dxgk.DeviceHandle : NULL;
+        caps.Flags.GpuMmuSupported = 1;
+        RtlCopyMemory(q->pOutputData, &caps,
+                      min(q->OutputDataSize, (UINT)sizeof(caps)));
+        return STATUS_SUCCESS;
+    }
+
+    case DXGKQAITYPE_NUMPOWERCOMPONENTS:
+        if (q->OutputDataSize < sizeof(UINT))
+            return STATUS_INVALID_PARAMETER;
+        *(UINT *)q->pOutputData = 0;
+        return STATUS_SUCCESS;
+
+    default:
+        /* perf data queries (24..26) are optional: return zeroed data */
+        if ((ULONG)q->Type >= 24u && (ULONG)q->Type <= 26u) {
+            if (q->pOutputData)
+                RtlZeroMemory(q->pOutputData, q->OutputDataSize);
+            return STATUS_SUCCESS;
+        }
+        return STATUS_NOT_SUPPORTED;
+    }
+}
+
+static NTSTATUS APIENTRY A690CreateDevice(HANDLE hAdapter, DXGKARG_CREATEDEVICE *a)
+{
+    PA690_DUMMY d;
+    UNREFERENCED_PARAMETER(hAdapter);
+    if (!a)
+        return STATUS_INVALID_PARAMETER;
+    d = ExAllocatePool2(POOL_FLAG_NON_PAGED, sizeof(*d), A690_TAG);
+    if (!d)
+        return STATUS_NO_MEMORY;
+    d->Tag = A690_TAG;
+    a->hDevice = d;
     return STATUS_SUCCESS;
+}
+
+static NTSTATUS APIENTRY A690DestroyDevice(HANDLE hDevice)
+{
+    if (hDevice)
+        ExFreePoolWithTag(hDevice, A690_TAG);
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS APIENTRY A690CreateAllocation(HANDLE hAdapter,
+                                              DXGKARG_CREATEALLOCATION *a)
+{
+    UINT i;
+    UNREFERENCED_PARAMETER(hAdapter);
+    if (!a)
+        return STATUS_INVALID_PARAMETER;
+    for (i = 0; i < a->NumAllocations; i++) {
+        DXGK_ALLOCATIONINFO *info = &a->pAllocationInfo[i];
+        PA690_DUMMY al = ExAllocatePool2(POOL_FLAG_NON_PAGED, sizeof(*al), A690_TAG);
+        if (!al)
+            return STATUS_NO_MEMORY;
+        al->Tag = A690_TAG;
+        info->hAllocation = al;
+        info->SupportedReadSegmentSet = 1u << (A690_APERTURE_ID - 1);
+        info->SupportedWriteSegmentSet = 1u << (A690_APERTURE_ID - 1);
+        info->AllocationPriority = D3DDDI_ALLOCATIONPRIORITY_NORMAL;
+    }
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS APIENTRY A690DestroyAllocation(HANDLE hAdapter,
+                                               const DXGKARG_DESTROYALLOCATION *a)
+{
+    UINT i;
+    UNREFERENCED_PARAMETER(hAdapter);
+    if (!a)
+        return STATUS_SUCCESS;
+    for (i = 0; i < a->NumAllocations; i++)
+        if (a->pAllocationList[i].hAllocation)
+            ExFreePoolWithTag(a->pAllocationList[i].hAllocation, A690_TAG);
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS APIENTRY A690DescribeAllocation(HANDLE hAdapter,
+                                                DXGKARG_DESCRIBEALLOCATION *a)
+{
+    UNREFERENCED_PARAMETER(hAdapter);
+    if (!a)
+        return STATUS_INVALID_PARAMETER;
+    a->Width = 64;
+    a->Height = 64;
+    a->Pitch = 256;
+    a->Format = D3DDDIFMT_A8R8G8B8;
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS APIENTRY A690GetStandardAllocationDriverData(HANDLE hAdapter,
+                                                             DXGKARG_GETSTANDARDALLOCATIONDRIVERDATA *a)
+{
+    UNREFERENCED_PARAMETER(hAdapter);
+    UNREFERENCED_PARAMETER(a);
+    return STATUS_NOT_SUPPORTED;
+}
+
+static NTSTATUS APIENTRY A690OpenAllocation(HANDLE hDevice,
+                                            const DXGKARG_OPENALLOCATION *a)
+{
+    UNREFERENCED_PARAMETER(hDevice);
+    UNREFERENCED_PARAMETER(a);
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS APIENTRY A690CloseAllocation(HANDLE hDevice,
+                                             const DXGKARG_CLOSEALLOCATION *a)
+{
+    UNREFERENCED_PARAMETER(hDevice);
+    UNREFERENCED_PARAMETER(a);
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS APIENTRY A690CreateContext(HANDLE hDevice, DXGKARG_CREATECONTEXT *a)
+{
+    PA690_DUMMY c;
+    UNREFERENCED_PARAMETER(hDevice);
+    if (!a)
+        return STATUS_INVALID_PARAMETER;
+    c = ExAllocatePool2(POOL_FLAG_NON_PAGED, sizeof(*c), A690_TAG);
+    if (!c)
+        return STATUS_NO_MEMORY;
+    c->Tag = A690_TAG;
+    a->hContext = c;
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS APIENTRY A690DestroyContext(HANDLE hContext)
+{
+    if (hContext)
+        ExFreePoolWithTag(hContext, A690_TAG);
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS APIENTRY A690Patch(HANDLE hAdapter, const DXGKARG_PATCH *a)
+{
+    UNREFERENCED_PARAMETER(hAdapter);
+    UNREFERENCED_PARAMETER(a);
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS APIENTRY A690SubmitCommand(HANDLE hAdapter,
+                                           const DXGKARG_SUBMITCOMMAND *a)
+{
+    UNREFERENCED_PARAMETER(hAdapter);
+    UNREFERENCED_PARAMETER(a);
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS APIENTRY A690SubmitCommandVirtual(HANDLE hAdapter,
+                                                  const DXGKARG_SUBMITCOMMANDVIRTUAL *a)
+{
+    UNREFERENCED_PARAMETER(hAdapter);
+    UNREFERENCED_PARAMETER(a);
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS APIENTRY A690PreemptCommand(HANDLE hAdapter,
+                                            const DXGKARG_PREEMPTCOMMAND *a)
+{
+    UNREFERENCED_PARAMETER(hAdapter);
+    UNREFERENCED_PARAMETER(a);
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS APIENTRY A690CancelCommand(HANDLE hAdapter,
+                                           const DXGKARG_CANCELCOMMAND *a)
+{
+    UNREFERENCED_PARAMETER(hAdapter);
+    UNREFERENCED_PARAMETER(a);
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS APIENTRY A690BuildPagingBuffer(HANDLE hAdapter,
+                                               DXGKARG_BUILDPAGINGBUFFER *a)
+{
+    UNREFERENCED_PARAMETER(hAdapter);
+    UNREFERENCED_PARAMETER(a);
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS APIENTRY A690ResetFromTimeout(HANDLE hAdapter)
+{
+    UNREFERENCED_PARAMETER(hAdapter);
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS APIENTRY A690RestartFromTimeout(HANDLE hAdapter)
+{
+    UNREFERENCED_PARAMETER(hAdapter);
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS APIENTRY A690Escape(HANDLE hAdapter, const DXGKARG_ESCAPE *a)
+{
+    UNREFERENCED_PARAMETER(hAdapter);
+    UNREFERENCED_PARAMETER(a);
+    return STATUS_NOT_SUPPORTED;
+}
+
+static NTSTATUS APIENTRY A690CollectDbgInfo(HANDLE hAdapter,
+                                            const DXGKARG_COLLECTDBGINFO *a)
+{
+    UNREFERENCED_PARAMETER(hAdapter);
+    UNREFERENCED_PARAMETER(a);
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS APIENTRY A690QueryCurrentFence(HANDLE hAdapter,
+                                               DXGKARG_QUERYCURRENTFENCE *a)
+{
+    UNREFERENCED_PARAMETER(hAdapter);
+    if (!a)
+        return STATUS_INVALID_PARAMETER;
+    a->CurrentFence = 0;
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS APIENTRY A690ControlInterrupt(HANDLE hAdapter,
+                                              const DXGK_INTERRUPT_TYPE type,
+                                              BOOLEAN enable)
+{
+    UNREFERENCED_PARAMETER(hAdapter);
+    UNREFERENCED_PARAMETER(type);
+    UNREFERENCED_PARAMETER(enable);
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS APIENTRY A690CreateProcess(PVOID ctx, DXGKARG_CREATEPROCESS *a)
+{
+    PA690_DUMMY p;
+    UNREFERENCED_PARAMETER(ctx);
+    if (!a)
+        return STATUS_INVALID_PARAMETER;
+    p = ExAllocatePool2(POOL_FLAG_NON_PAGED, sizeof(*p), A690_TAG);
+    if (!p)
+        return STATUS_NO_MEMORY;
+    p->Tag = A690_TAG;
+    a->hKmdProcess = p;
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS APIENTRY A690DestroyProcess(PVOID ctx, HANDLE hKmdProcess)
+{
+    UNREFERENCED_PARAMETER(ctx);
+    if (hKmdProcess)
+        ExFreePoolWithTag(hKmdProcess, A690_TAG);
+    return STATUS_SUCCESS;
+}
+
+static SIZE_T APIENTRY A690GetRootPageTableSize(HANDLE hAdapter,
+                                                DXGKARG_GETROOTPAGETABLESIZE *a)
+{
+    UNREFERENCED_PARAMETER(hAdapter);
+    if (!a)
+        return 0;
+    if (a->NumberOfPte == 0 || a->NumberOfPte > 512)
+        a->NumberOfPte = 512;
+    return (SIZE_T)a->NumberOfPte * 8u;
+}
+
+static VOID APIENTRY A690SetRootPageTable(HANDLE hAdapter,
+                                          const DXGKARG_SETROOTPAGETABLE *a)
+{
+    UNREFERENCED_PARAMETER(hAdapter);
+    UNREFERENCED_PARAMETER(a);
+}
+
+static NTSTATUS APIENTRY A690GetNodeMetadata(HANDLE hAdapter, UINT node,
+                                             DXGKARG_GETNODEMETADATA *m)
+{
+    UNREFERENCED_PARAMETER(hAdapter);
+    UNREFERENCED_PARAMETER(node);
+    if (!m)
+        return STATUS_INVALID_PARAMETER;
+    RtlZeroMemory(m, sizeof(*m));
+    m->EngineType = DXGK_ENGINE_TYPE_3D;
+    RtlStringCbCopyW(m->FriendlyName, sizeof(m->FriendlyName),
+                     L"Adreno 690 3D");
+    m->GpuMmuSupported = TRUE;
+    return STATUS_SUCCESS;
+}
+
+static VOID APIENTRY A690SetStablePowerState(HANDLE hAdapter,
+                                             const DXGKARG_SETSTABLEPOWERSTATE *p)
+{
+    UNREFERENCED_PARAMETER(hAdapter);
+    UNREFERENCED_PARAMETER(p);
+}
+
+static NTSTATUS APIENTRY A690CalibrateGpuClock(HANDLE hAdapter, UINT32 node,
+                                               UINT32 engine,
+                                               DXGKARG_CALIBRATEGPUCLOCK *c)
+{
+    LARGE_INTEGER freq, now;
+    UNREFERENCED_PARAMETER(hAdapter);
+    UNREFERENCED_PARAMETER(node);
+    UNREFERENCED_PARAMETER(engine);
+    if (!c)
+        return STATUS_INVALID_PARAMETER;
+    now = KeQueryPerformanceCounter(&freq);
+    c->GpuFrequency = (UINT64)freq.QuadPart;
+    c->GpuClockCounter = (UINT64)now.QuadPart;
+    c->CpuClockCounter = (UINT64)now.QuadPart;
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS APIENTRY A690StopCapture(HANDLE hAdapter,
+                                         const DXGKARG_STOPCAPTURE *p)
+{
+    UNREFERENCED_PARAMETER(hAdapter);
+    UNREFERENCED_PARAMETER(p);
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS APIENTRY A690CreateOverlay(HANDLE hAdapter,
+                                           DXGKARG_CREATEOVERLAY *p)
+{
+    UNREFERENCED_PARAMETER(hAdapter);
+    UNREFERENCED_PARAMETER(p);
+    return STATUS_NOT_SUPPORTED;
+}
+
+static NTSTATUS APIENTRY A690UpdateOverlay(HANDLE hOverlay,
+                                           const DXGKARG_UPDATEOVERLAY *p)
+{
+    UNREFERENCED_PARAMETER(hOverlay);
+    UNREFERENCED_PARAMETER(p);
+    return STATUS_NOT_SUPPORTED;
+}
+
+static NTSTATUS APIENTRY A690FlipOverlay(HANDLE hOverlay,
+                                         const DXGKARG_FLIPOVERLAY *p)
+{
+    UNREFERENCED_PARAMETER(hOverlay);
+    UNREFERENCED_PARAMETER(p);
+    return STATUS_NOT_SUPPORTED;
+}
+
+static NTSTATUS APIENTRY A690DestroyOverlay(HANDLE hOverlay)
+{
+    UNREFERENCED_PARAMETER(hOverlay);
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS APIENTRY A690QueryDependentEngineGroup(HANDLE hAdapter,
+                                                       DXGKARG_QUERYDEPENDENTENGINEGROUP *a)
+{
+    UNREFERENCED_PARAMETER(hAdapter);
+    UNREFERENCED_PARAMETER(a);
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS APIENTRY A690QueryEngineStatus(HANDLE hAdapter,
+                                               DXGKARG_QUERYENGINESTATUS *a)
+{
+    UNREFERENCED_PARAMETER(hAdapter);
+    UNREFERENCED_PARAMETER(a);
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS APIENTRY A690ResetEngine(HANDLE hAdapter, DXGKARG_RESETENGINE *a)
+{
+    UNREFERENCED_PARAMETER(hAdapter);
+    UNREFERENCED_PARAMETER(a);
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS APIENTRY A690SetPowerComponentFState(HANDLE hAdapter, UINT component,
+                                                     UINT fstate)
+{
+    UNREFERENCED_PARAMETER(hAdapter);
+    UNREFERENCED_PARAMETER(component);
+    UNREFERENCED_PARAMETER(fstate);
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS APIENTRY A690PowerRuntimeControlRequest(HANDLE hAdapter, LPCGUID code,
+                                                        PVOID in, SIZE_T inSize,
+                                                        PVOID out, SIZE_T outSize,
+                                                        PSIZE_T written)
+{
+    UNREFERENCED_PARAMETER(hAdapter);
+    UNREFERENCED_PARAMETER(code);
+    UNREFERENCED_PARAMETER(in);
+    UNREFERENCED_PARAMETER(inSize);
+    UNREFERENCED_PARAMETER(out);
+    UNREFERENCED_PARAMETER(outSize);
+    if (written)
+        *written = 0;
+    return STATUS_NOT_SUPPORTED;
 }
 
 NTSTATUS
@@ -112,20 +676,69 @@ DriverEntry(
     _In_ PUNICODE_STRING RegistryPath
 )
 {
-    ULONG i;
+    DRIVER_INITIALIZATION_DATA init;
+    NTSTATUS status;
 
-    UNREFERENCED_PARAMETER(RegistryPath);
+    RtlZeroMemory(&init, sizeof(init));
+    init.Version = DXGKDDI_INTERFACE_VERSION_WDDM2_0;
+    init.DxgkDdiAddDevice = A690AddDevice;
+    init.DxgkDdiStartDevice = A690StartDevice;
+    init.DxgkDdiStopDevice = A690StopDevice;
+    init.DxgkDdiRemoveDevice = A690RemoveDevice;
+    init.DxgkDdiDispatchIoRequest = A690DispatchIoRequest;
+    init.DxgkDdiInterruptRoutine = A690InterruptRoutine;
+    init.DxgkDdiDpcRoutine = A690DpcRoutine;
+    init.DxgkDdiQueryChildRelations = A690QueryChildRelations;
+    init.DxgkDdiQueryChildStatus = A690QueryChildStatus;
+    init.DxgkDdiQueryDeviceDescriptor = A690QueryDeviceDescriptor;
+    init.DxgkDdiSetPowerState = A690SetPowerState;
+    init.DxgkDdiNotifyAcpiEvent = A690NotifyAcpiEvent;
+    init.DxgkDdiResetDevice = A690ResetDevice;
+    init.DxgkDdiUnload = A690Unload;
+    init.DxgkDdiQueryInterface = A690QueryInterface;
+    init.DxgkDdiControlEtwLogging = A690ControlEtwLogging;
+    init.DxgkDdiQueryAdapterInfo = A690QueryAdapterInfo;
+    init.DxgkDdiCreateDevice = A690CreateDevice;
+    init.DxgkDdiDestroyDevice = A690DestroyDevice;
+    init.DxgkDdiCreateAllocation = A690CreateAllocation;
+    init.DxgkDdiDestroyAllocation = A690DestroyAllocation;
+    init.DxgkDdiDescribeAllocation = A690DescribeAllocation;
+    init.DxgkDdiGetStandardAllocationDriverData = A690GetStandardAllocationDriverData;
+    init.DxgkDdiOpenAllocation = A690OpenAllocation;
+    init.DxgkDdiCloseAllocation = A690CloseAllocation;
+    init.DxgkDdiCreateContext = A690CreateContext;
+    init.DxgkDdiDestroyContext = A690DestroyContext;
+    init.DxgkDdiPatch = A690Patch;
+    init.DxgkDdiSubmitCommand = A690SubmitCommand;
+    init.DxgkDdiSubmitCommandVirtual = A690SubmitCommandVirtual;
+    init.DxgkDdiPreemptCommand = A690PreemptCommand;
+    init.DxgkDdiCancelCommand = A690CancelCommand;
+    init.DxgkDdiBuildPagingBuffer = A690BuildPagingBuffer;
+    init.DxgkDdiResetFromTimeout = A690ResetFromTimeout;
+    init.DxgkDdiRestartFromTimeout = A690RestartFromTimeout;
+    init.DxgkDdiEscape = A690Escape;
+    init.DxgkDdiCollectDbgInfo = A690CollectDbgInfo;
+    init.DxgkDdiQueryCurrentFence = A690QueryCurrentFence;
+    init.DxgkDdiControlInterrupt = A690ControlInterrupt;
+    init.DxgkDdiCreateProcess = A690CreateProcess;
+    init.DxgkDdiDestroyProcess = A690DestroyProcess;
+    init.DxgkDdiGetRootPageTableSize = A690GetRootPageTableSize;
+    init.DxgkDdiSetRootPageTable = A690SetRootPageTable;
+    init.DxgkDdiGetNodeMetadata = A690GetNodeMetadata;
+    init.DxgkDdiCalibrateGpuClock = A690CalibrateGpuClock;
+    init.DxgkDdiSetStablePowerState = A690SetStablePowerState;
+    init.DxgkDdiStopCapture = A690StopCapture;
+    init.DxgkDdiCreateOverlay = A690CreateOverlay;
+    init.DxgkDdiUpdateOverlay = A690UpdateOverlay;
+    init.DxgkDdiFlipOverlay = A690FlipOverlay;
+    init.DxgkDdiDestroyOverlay = A690DestroyOverlay;
+    init.DxgkDdiQueryDependentEngineGroup = A690QueryDependentEngineGroup;
+    init.DxgkDdiQueryEngineStatus = A690QueryEngineStatus;
+    init.DxgkDdiResetEngine = A690ResetEngine;
+    init.DxgkDdiSetPowerComponentFState = A690SetPowerComponentFState;
+    init.DxgkDdiPowerRuntimeControlRequest = A690PowerRuntimeControlRequest;
 
-    for (i = 0; i <= IRP_MJ_MAXIMUM_FUNCTION; i++)
-        DriverObject->MajorFunction[i] = A690KmdUnsupported;
-
-    DriverObject->MajorFunction[IRP_MJ_PNP] = A690KmdPnP;
-    DriverObject->MajorFunction[IRP_MJ_CREATE] = A690KmdCreateClose;
-    DriverObject->MajorFunction[IRP_MJ_CLOSE] = A690KmdCreateClose;
-    DriverObject->MajorFunction[IRP_MJ_CLEANUP] = A690KmdCreateClose;
-    DriverObject->DriverExtension->AddDevice = A690KmdAddDevice;
-    DriverObject->DriverUnload = A690KmdUnload;
-
-    DbgPrint("A690KMD: Phase 0 WDM skeleton loaded (no hardware access)\n");
-    return STATUS_SUCCESS;
+    status = DxgkInitialize(DriverObject, RegistryPath, &init);
+    DbgPrint("A690KMD: DxgkInitialize status=0x%08X\n", (unsigned)status);
+    return status;
 }

@@ -15,8 +15,8 @@
 
 [Version]
 Signature   = "$Windows NT$"
-Class       = System
-ClassGuid   = {4D36E97D-E325-11CE-BFC1-08002BE10318}
+Class       = Display
+ClassGuid   = {4d36e968-e325-11ce-bfc1-08002be10318}
 Provider    = %Provider%
 DriverVer   = 12/15/2026,0.0.0.1
 CatalogFile = a690kmd.cat

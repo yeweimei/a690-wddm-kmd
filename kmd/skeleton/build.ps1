@@ -226,7 +226,8 @@ New-Item -ItemType Directory -Force -Path $objDir, $pkgDir | Out-Null
 $defs = @(
     '_ARM64_', 'ARM64', '_WIN64', 'STD_CALL', 'CONDITION_HANDLING=1', 'NT_INST=0',
     'WIN32=100', '_NT1X_=100', 'WINNT=1', '_WIN32_WINNT=0x0A00', 'WINVER=0x0A00',
-    'NTDDI_VERSION=0x0A000008', 'POOL_NX_OPTIN=1', '_USE_DECLSPECS_FOR_SAL=1'
+    'NTDDI_VERSION=0x0A000008', 'POOL_NX_OPTIN=1', '_USE_DECLSPECS_FOR_SAL=1',
+    'DXGKDDI_INTERFACE_VERSION=0x5023'
 )
 $inc = @(
     (Join-Path $wdkInclude 'km'),
@@ -260,7 +261,7 @@ $linkArgs = @(
     "/LIBPATH:$wdkLib", "/LIBPATH:$wdfLib",
     "/OUT:$sysPath", "/PDB:$pdb", "/MAP:$(Join-Path $OutDir 'a690kmd.map')"
 ) + @($obj) + @(
-    'BufferOverflowFastFailK.lib', 'ntoskrnl.lib', 'hal.lib'
+    'BufferOverflowFastFailK.lib', 'ntoskrnl.lib', 'hal.lib', 'displib.lib', 'ntstrsafe.lib'
 )
 
 Write-Host "Linking $sysPath"
