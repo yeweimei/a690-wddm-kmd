@@ -5,7 +5,7 @@
 // registers/firmware are touched yet.
 
 #include <ntddk.h>
-#include <d3dkmddi.h>
+#include <ntstrsafe.h>
 #include <dispmprt.h>
 
 #define A690_TAG 'D69A'
