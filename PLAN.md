@@ -33,6 +33,8 @@
 
 ### Phase 1：最小 WDDM KMD 骨架（1–2 个月）
 
+- [x] 最小里程碑（2026-12-16）：`ROOT\A690KMD` WDDM 2.0 render-only 适配器启动成功，PnP OK；详见 `docs/phase1-adapter-start.md`
+
 > 起点：当前 `kmd/skeleton/` 的纯 WDM 骨架（已验证可加载）；下一步注册 `DxgkInitialize` 并实现 `DxgkDdiAddDevice/StartDevice` 等最小 DDI，绑定 `ROOT\A690KMD` 测试设备先跑通 Dxgkrnl，再切换 ACPI 设备。
 - 绑定 `ACPI\VEN_QCOM&DEV_0636&SUBSYS_QRD08280&REV_1823`（测试机设备 ID）
 - `DriverEntry` / `DxgkInitialize` / AddDevice/StartDevice、QueryAdapterInfo、分配/释放 allocation、空提交、fence 上报
