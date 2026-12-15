@@ -1,0 +1,11 @@
+device-dump/*
+!device-dump/.gitkeep
+*.sys
+*.pdb
+*.obj
+*.lib
+*.exe
+*.dll
+*.zip
+build/
+out/
