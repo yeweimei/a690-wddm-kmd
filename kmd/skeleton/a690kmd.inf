@@ -1,17 +1,6 @@
-; a690kmd.inf - INF template for the Phase 0 A690 KMD skeleton.
-;
-; This template is stamped by build.ps1 (NT$ARCH$ -> NTarm64).
-;
-; SAFETY: the skeleton binds to a root-enumerated test device (ROOT\A690KMD),
-; NOT to the ACPI GPU device.  Installing it therefore does not replace
-; qcdxkm8280.sys and does not touch the display/GPU stack.
-;
-; Phase 1 note: when the real KMD is ready and backups/rollback are verified,
-; switch the model hardware ID to the target GPU, e.g.
-;   ACPI\VEN_QCOM&DEV_0636
-; (full ID on the test machine:
-;  ACPI\VEN_QCOM&DEV_0636&SUBSYS_QRD08280&REV_1823).
-; Do not do that with this skeleton: it does not implement the WDDM DDIs yet.
+; a690kmd.inf - INF template for the A690 WDDM KMD skeleton.
+; Template is stamped by build.ps1 (NT$ARCH$ -> NTarm64).
+; SAFETY: binds to root-enumerated ROOT\A690KMD, NOT the real ACPI GPU.
 
 [Version]
 Signature   = "$Windows NT$"
@@ -24,6 +13,7 @@ PnpLockdown = 1
 
 [DestinationDirs]
 DefaultDestDir = 13
+A690Kmd_Files = 13
 
 [SourceDisksNames]
 1 = %DiskName%,,,""
@@ -38,24 +28,43 @@ a690kmd.sys = 1
 %DeviceDesc% = A690Kmd_Inst, ROOT\A690KMD
 
 [A690Kmd_Inst]
-CopyFiles = A690Kmd_CopyFiles
+FeatureScore = F8
+CopyFiles    = A690Kmd_Files
+AddReg       = A690Kmd_AddReg
 
-[A690Kmd_CopyFiles]
+[A690Kmd_Files]
 a690kmd.sys
 
+[A690Kmd_AddReg]
+HKR,, UserModeDriverName,    %REG_MULTI_SZ%, a690umd.dll
+HKR,, UserModeDriverNameWow, %REG_MULTI_SZ%, a690umd.dll
+HKR,, HardwareInformation.ChipType,   %REG_BINARY%, 41,00,36,00,39,00,30,00,00,00
+HKR,, HardwareInformation.MemorySize, %REG_DWORD%, 0
+HKR,, SoftGPUAdapter, %REG_DWORD%, 1
+
+[A690Kmd_Inst.HW]
+AddReg = A690Kmd_HW_AddReg
+
+[A690Kmd_HW_AddReg]
+HKR,, SoftGPUAdapter, %REG_DWORD%, 1
+
 [A690Kmd_Inst.Services]
-AddService = a690kmd, %SPSVCINST_ASSOCSERVICE%, A690Kmd_Service
+AddService = a690kmd, 0x00000002, A690Kmd_Service
 
 [A690Kmd_Service]
 DisplayName    = %ServiceDesc%
-ServiceType    = 1               ; SERVICE_KERNEL_DRIVER
-StartType      = 3               ; SERVICE_DEMAND_START
-ErrorControl   = 1               ; SERVICE_ERROR_NORMAL
+ServiceType    = 1
+StartType      = 3
+ErrorControl   = 0
+LoadOrderGroup = Video
 ServiceBinary  = %13%\a690kmd.sys
 
 [Strings]
 SPSVCINST_ASSOCSERVICE = 0x00000002
 Provider    = "A690 WDDM KMD Project"
-DiskName    = "A690 KMD Phase 0 skeleton"
+DiskName    = "A690 KMD skeleton"
 DeviceDesc  = "A690 KMD skeleton (root-enumerated test device)"
-ServiceDesc = "A690 KMD Phase 0 skeleton"
+ServiceDesc = "A690 KMD skeleton"
+REG_DWORD = 0x00010001
+REG_BINARY = 0x00000001
+REG_MULTI_SZ = 0x00010000
