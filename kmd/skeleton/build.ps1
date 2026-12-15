@@ -76,7 +76,11 @@ function Ensure-NuGetPackage {
         try {
             Add-Type -AssemblyName System.IO.Compression.FileSystem -ErrorAction Stop
         } catch {
-            # PowerShell 7 / .NET already has System.IO.Compression.ZipFile loaded.
+            try {
+                Add-Type -AssemblyName System.IO.Compression.ZipFile -ErrorAction Stop
+            } catch {
+                # PowerShell 7 / .NET already has System.IO.Compression.ZipFile loaded.
+            }
         }
         [System.IO.Compression.ZipFile]::ExtractToDirectory($nupkg, $pkgDir)
     } finally {
