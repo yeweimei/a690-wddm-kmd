@@ -259,6 +259,169 @@ out:
  *   4 = + GMU firmware boot (no HFI)
  *   5 = full GMU boot + HFI start (then register read)
  */
+/* ---- SMMU device interface probe (qciommu, ACPI\QCOM068F\0) ---- */
+static const GUID A690_GUID_SMMU_IF =
+    { 0x36079ae4, 0x78e8, 0x452d, { 0xaf, 0x50, 0x0c, 0xff, 0x78, 0xb2, 0xf1, 0xca } };
+
+static VOID A690LogText(const char *s)
+{
+    IO_STATUS_BLOCK iosb;
+
+    if (!g_LogHandle || !s || KeGetCurrentIrql() != PASSIVE_LEVEL)
+        return;
+    ZwWriteFile(g_LogHandle, NULL, NULL, NULL, &iosb, (PVOID)s, (ULONG)strlen(s),
+                NULL, NULL);
+}
+
+static VOID A690LogWide(const char *tag, PCWSTR w)
+{
+    UNICODE_STRING us;
+    ANSI_STRING as;
+    char buf[400];
+
+    if (!w)
+        return;
+    RtlInitUnicodeString(&us, w);
+    if (NT_SUCCESS(RtlUnicodeStringToAnsiString(&as, &us, TRUE))) {
+        RtlStringCbPrintfA(buf, sizeof(buf), "%s %s\r\n", tag, as.Buffer);
+        A690LogText(buf);
+        RtlFreeAnsiString(&as);
+    }
+}
+
+static NTSTATUS A690QueryIfComplete(PDEVICE_OBJECT dev, PIRP irp, PVOID ctx)
+{
+    UNREFERENCED_PARAMETER(dev);
+    UNREFERENCED_PARAMETER(irp);
+    KeSetEvent((PKEVENT)ctx, IO_NO_INCREMENT, FALSE);
+    return STATUS_MORE_PROCESSING_REQUIRED;
+}
+
+static NTSTATUS A690QueryInterface(PDEVICE_OBJECT dev, const GUID *guid,
+                                   PINTERFACE iface, USHORT size, USHORT version)
+{
+    KEVENT ev;
+    PIRP irp;
+    PIO_STACK_LOCATION st;
+    NTSTATUS status;
+
+    KeInitializeEvent(&ev, NotificationEvent, FALSE);
+    irp = IoAllocateIrp(dev->StackSize, FALSE);
+    if (!irp)
+        return STATUS_INSUFFICIENT_RESOURCES;
+    RtlZeroMemory(iface, size);
+    iface->Size = size;
+    iface->Version = version;
+    st = IoGetNextIrpStackLocation(irp);
+    st->MajorFunction = IRP_MJ_PNP;
+    st->MinorFunction = IRP_MN_QUERY_INTERFACE;
+    st->Parameters.QueryInterface.InterfaceType = guid;
+    st->Parameters.QueryInterface.Size = size;
+    st->Parameters.QueryInterface.Version = version;
+    st->Parameters.QueryInterface.Interface = iface;
+    st->Parameters.QueryInterface.InterfaceSpecificData = NULL;
+    IoSetCompletionRoutine(irp, A690QueryIfComplete, &ev, TRUE, TRUE, TRUE);
+    status = IoCallDriver(dev, irp);
+    if (status == STATUS_PENDING) {
+        KeWaitForSingleObject(&ev, Executive, KernelMode, FALSE, NULL);
+        status = irp->IoStatus.Status;
+    }
+    IoFreeIrp(irp);
+    return status;
+}
+
+static VOID A690SmmuIfProbe(VOID)
+{
+    PWSTR links = NULL;
+    PWSTR cur;
+    NTSTATUS status;
+    ULONG count = 0;
+    static const USHORT sizes[] = { 0x40, 0x80, 0x100, 0x200, 0x400, 0x800, 0x1000 };
+
+    A690LogText("smmuif probe start\r\n");
+    status = IoGetDeviceInterfaces(&A690_GUID_SMMU_IF, NULL, 0, &links);
+    A690Log2("smmuif enum status", (ULONG_PTR)status, (ULONG_PTR)links);
+    if (!NT_SUCCESS(status) || !links)
+        return;
+
+    cur = links;
+    while (*cur) {
+        UNICODE_STRING sym;
+        PFILE_OBJECT file = NULL;
+        PDEVICE_OBJECT dev = NULL;
+        size_t len = 0;
+        UINT i;
+
+        A690LogWide("smmuif link", cur);
+        RtlInitUnicodeString(&sym, cur);
+        status = IoGetDeviceObjectPointer(&sym, FILE_READ_DATA, &file, &dev);
+        A690Log2("smmuif devobj", (ULONG_PTR)status, (ULONG_PTR)dev);
+        if (NT_SUCCESS(status) && dev) {
+            for (i = 0; i < RTL_NUMBER_OF(sizes); i++) {
+                PUCHAR buf = (PUCHAR)ExAllocatePool2(POOL_FLAG_NON_PAGED, sizes[i],
+                                                     A690_TAG);
+                PINTERFACE ifc;
+                if (!buf)
+                    break;
+                ifc = (PINTERFACE)buf;
+                status = A690QueryInterface(dev, &A690_GUID_SMMU_IF, ifc,
+                                            sizes[i], 1);
+                A690Log2("smmuif qry status/size", (ULONG_PTR)status, sizes[i]);
+                if (NT_SUCCESS(status)) {
+                    A690Log2("smmuif iface sz/ver", ifc->Size, ifc->Version);
+                    A690Log2("smmuif ctx/ref", (ULONG_PTR)ifc->Context,
+                             (ULONG_PTR)ifc->InterfaceReference);
+                    A690Log2("smmuif deref", (ULONG_PTR)ifc->InterfaceDereference, 0);
+                    {
+                        ULONG w, nwords = sizes[i] / 8u;
+                        for (w = 0; w < 8u && w < nwords; w++) {
+                            ULONG64 qv;
+                            RtlCopyMemory(&qv, buf + w * 8u, sizeof(qv));
+                            A690Log2("smmuif raw", (ULONG_PTR)qv, w);
+                        }
+                    }
+                }
+                ExFreePoolWithTag(buf, A690_TAG);
+            }
+            ObDereferenceObject(file);
+        }
+        RtlStringCchLengthW(cur, 0x800, &len);
+        cur += len + 1;
+        count++;
+    }
+    A690Log2("smmuif links count", count, 0);
+    ExFreePool(links);
+    A690LogText("smmuif probe done\r\n");
+}
+
+/* Separate one-shot registry switch: Services\a690kmd\Parameters\SmmuIfProbe=1 */
+static VOID A690MaybeSmmuIfProbe(VOID)
+{
+    RTL_QUERY_REGISTRY_TABLE q[2];
+    ULONG v = 0;
+
+    RtlZeroMemory(q, sizeof(q));
+    q[0].Flags = RTL_QUERY_REGISTRY_DIRECT | RTL_QUERY_REGISTRY_TYPECHECK;
+    q[0].Name = L"SmmuIfProbe";
+    q[0].EntryContext = &v;
+    q[0].DefaultType = (REG_DWORD << RTL_QUERY_REGISTRY_TYPECHECK_SHIFT) | REG_NONE;
+    if (!NT_SUCCESS(RtlQueryRegistryValues(
+            RTL_REGISTRY_ABSOLUTE,
+            L"\\Registry\\Machine\\SYSTEM\\CurrentControlSet\\Services\\a690kmd\\Parameters",
+            q, NULL, NULL)) || v != 1) {
+        return;
+    }
+    {
+        ULONG zero = 0;
+        (VOID)RtlWriteRegistryValue(
+            RTL_REGISTRY_ABSOLUTE,
+            L"\\Registry\\Machine\\SYSTEM\\CurrentControlSet\\Services\\a690kmd\\Parameters",
+            L"SmmuIfProbe", REG_DWORD, &zero, sizeof(zero));
+    }
+    A690Log2("smmuif flag consumed", v, 0);
+    A690SmmuIfProbe();
+}
+
 static VOID A690ProbeGpu(VOID)
 {
     RTL_QUERY_REGISTRY_TABLE q[2];
@@ -351,6 +514,7 @@ static NTSTATUS APIENTRY A690StartDevice(PVOID ctx, PDXGK_START_INFO start,
     *children = 0;
     a->Started = TRUE;
     A690ProbeGpu();
+    A690MaybeSmmuIfProbe();
     A690Log2("StartDevice done", a->StartInfo.AdapterLuid.LowPart, 0);
     DbgPrint("A690KMD: WDDM adapter started (LUID=%08x:%08x)\n",
              start->AdapterLuid.HighPart, start->AdapterLuid.LowPart);
