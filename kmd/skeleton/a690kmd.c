@@ -925,6 +925,9 @@ static VOID A690IommuExProbe(ULONG stage)
     {
         A690_IOMMU_DEV_CFG cfg;
         RtlZeroMemory(&cfg, sizeof(cfg));
+        /* singly-listed config: self-linked head (a NULL Flink made the
+         * IOMMU framework treat NULL as the next entry -> fault at +0x10) */
+        InitializeListHead(&cfg.NextConfiguration);
         cfg.ConfigType = 1u;
         cfg.Acpi.InputMappingBase = 0x303000cu;
         cfg.Acpi.MappingsCount = 1u;
