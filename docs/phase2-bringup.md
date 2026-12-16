@@ -59,3 +59,12 @@
   - 让 GPU 保持忙（vulkaninfo 循环）时仍为 FFFFFFFF；重启 SMMU 设备（提示需重启）后仍如此。
   - qcsmmu 驱动字符串含 `HaltSMMU` / `UnHaltSMMU` / `smmu halt ack`，推测它把 SMMU 置于 halt/低功耗态或需要其自己的电源/halt 序列才能访问。
 - 下一步：研究 qcsmmu 的 halt/电源序列（反汇编或对照下游 Linux qcom SMMU 的 halt 寄存器），或者让自研驱动接管 SMMU 设备本身；再回到 GMU 启动。
+
+## 2026-12-16 13:0x：重启后复测 + GPUCC RCG 尝试
+
+- 重启（13:04:24）后器件全部 OK；`ProbeGpu=3` 复测 SMMU 仍 `0xFFFFFFFF`。
+- 新增 `A690RcgEnable()`（clk_rcg2_shared_enable：CMD ROOT_EN → wait ROOT_OFF clear → CMD_UPDATE → clear），对 hub RCG（GPUCC+0x117C）和 GMU RCG（GPUCC+0x1120）尝试：
+  - hub RCG：读 `cmd=0x0, cfg=0x1`（ROOT_OFF 已 0，RCG 已开，但 `cfg.SRC_SEL=0` → 源是 BI_TCXO 19.2MHz，div=1）；enable 序列后不变。
+  - GMU RCG：读 `cmd=0x80000000, cfg=0x1`（ROOT_OFF=1，关）；写 ROOT_EN(bits1) 后 `cmd` 仍 `0x80000000` → 没起来。
+  - `GPU_CC_AHB_CBCR(0x1078)` / `CRC_AHB(0x107C)` / `CX_SNOC_DVM(0x108C)` 写 enable 后读回仍 `0x0`；其它 GPUCC CBCR（CXO/CX_GMU/HUB_CX_INT/HUB_AON/SMMU_VOTE/CB）读回 `1`/`0x6221`（开启）。
+- 结论：RCG 假设暂未解决问题。SMMU 仍是 FFFFFFFF；`gpu_cc_ahb_clk` 读回 0 且写不进，疑似与 GPUCC 当前被 vendor QCDX 接管/状态机、或 CBCR 写需特定时序/条件有关。下一步：测试解绑原厂 GPU/Acpi 设备（或暂时禁用 vendor 的 GPU 驱动后）再读 SMMU，或进一步分析 qcsmmu/QCDX 对 SMMU/GPUCC 的控制。
