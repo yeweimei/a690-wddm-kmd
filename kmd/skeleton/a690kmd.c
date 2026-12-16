@@ -422,6 +422,125 @@ static VOID A690MaybeSmmuIfProbe(VOID)
     A690SmmuIfProbe();
 }
 
+/* ---- DSDT "SOSI" probe (mirrors QCDX FUN_14008a4f0 / FUN_1403d96f8) ----
+ * QCDX reads the DSDT via ZwQuerySystemInformation(0x4c = SystemFirmwareTableInformation),
+ * scans the raw table for the ASCII name "SOSI", takes the 8-byte value right after it
+ * (the QWordPrefix 0x0e + value: value at name pos + 5) as a physical address, and maps
+ * 0xb8 bytes there. This probe dumps that 0xb8-byte structure to the log.
+ */
+typedef struct _A690_FW_TABLE_REQ {
+    ULONG Signature;   /* 'ACPI' = 0x41435049 */
+    ULONG Action;      /* 1 = get table */
+    ULONG TableId;     /* 'DSDT' = 0x54445344 */
+    ULONG Length;
+    UCHAR Data[1];
+} A690_FW_TABLE_REQ;
+
+typedef NTSTATUS (NTAPI *A690_PFN_QSI)(ULONG, PVOID, ULONG, PULONG);
+
+static VOID A690SosiProbe(VOID)
+{
+    UNICODE_STRING fn;
+    A690_PFN_QSI qsi;
+    A690_FW_TABLE_REQ *req;
+    ULONG ret = 0, size = 0, i, j;
+    NTSTATUS st;
+    PUCHAR blob, p;
+    PHYSICAL_ADDRESS pa;
+
+    A690LogText("sosi probe start\r\n");
+    RtlInitUnicodeString(&fn, L"ZwQuerySystemInformation");
+    qsi = (A690_PFN_QSI)MmGetSystemRoutineAddress(&fn);
+    A690Log2("sosi qsi fn", (ULONG_PTR)qsi, 0);
+    if (!qsi)
+        return;
+
+    req = (A690_FW_TABLE_REQ *)ExAllocatePool2(POOL_FLAG_NON_PAGED, 0x10, A690_TAG);
+    if (!req)
+        return;
+    req->Signature = 0x41435049u;
+    req->Action = 1;
+    req->TableId = 0x54445344u;
+    req->Length = 0;
+    ret = 0;
+    st = qsi(0x4c, req, 0x10, &ret);
+    A690Log2("sosi dsdt size st/len", (ULONG_PTR)st, req->Length);
+    size = req->Length;
+    ExFreePoolWithTag(req, A690_TAG);
+    if (size == 0 || size > 0x200000)
+        return;
+
+    req = (A690_FW_TABLE_REQ *)ExAllocatePool2(POOL_FLAG_NON_PAGED, 0x10 + size, A690_TAG);
+    if (!req)
+        return;
+    req->Signature = 0x41435049u;
+    req->Action = 1;
+    req->TableId = 0x54445344u;
+    req->Length = size;
+    ret = 0;
+    st = qsi(0x4c, req, 0x10 + size, &ret);
+    A690Log2("sosi dsdt read st/ret", (ULONG_PTR)st, ret);
+    if (!NT_SUCCESS(st)) {
+        ExFreePoolWithTag(req, A690_TAG);
+        return;
+    }
+
+    blob = req->Data;
+    for (i = 0; i + 13 <= size; i++) {
+        if (blob[i] == 'S' && blob[i + 1] == 'O' && blob[i + 2] == 'S' && blob[i + 3] == 'I') {
+            ULONG64 paVal;
+            RtlCopyMemory(&paVal, blob + i + 5, sizeof(paVal));
+            A690Log2("sosi hit off/pa", i, (ULONG_PTR)paVal);
+            pa.QuadPart = (LONGLONG)paVal;
+            p = (PUCHAR)MmMapIoSpaceEx(pa, 0xb8, PAGE_READWRITE | PAGE_NOCACHE);
+            A690Log2("sosi map", (ULONG_PTR)p, 0);
+            if (p) {
+                PUINT32 u = (PUINT32)p;
+                char nm[33];
+                for (j = 0; j < 46; j++)
+                    A690Log2("sosi dw", j, u[j]);
+                RtlZeroMemory(nm, sizeof(nm));
+                RtlCopyMemory(nm, p + 0x7c, 32);
+                A690LogText("sosi name: ");
+                A690LogText(nm);
+                A690LogText("\r\n");
+                MmUnmapIoSpace(p, 0xb8);
+            }
+            break;
+        }
+    }
+    ExFreePoolWithTag(req, A690_TAG);
+    A690LogText("sosi probe done\r\n");
+}
+
+/* Separate one-shot registry switch: Services\a690kmd\Parameters\SosiProbe=1 */
+static VOID A690MaybeSosiProbe(VOID)
+{
+    RTL_QUERY_REGISTRY_TABLE q[2];
+    ULONG v = 0;
+
+    RtlZeroMemory(q, sizeof(q));
+    q[0].Flags = RTL_QUERY_REGISTRY_DIRECT | RTL_QUERY_REGISTRY_TYPECHECK;
+    q[0].Name = L"SosiProbe";
+    q[0].EntryContext = &v;
+    q[0].DefaultType = (REG_DWORD << RTL_QUERY_REGISTRY_TYPECHECK_SHIFT) | REG_NONE;
+    if (!NT_SUCCESS(RtlQueryRegistryValues(
+            RTL_REGISTRY_ABSOLUTE,
+            L"\\Registry\\Machine\\SYSTEM\\CurrentControlSet\\Services\\a690kmd\\Parameters",
+            q, NULL, NULL)) || v != 1) {
+        return;
+    }
+    {
+        ULONG zero = 0;
+        (VOID)RtlWriteRegistryValue(
+            RTL_REGISTRY_ABSOLUTE,
+            L"\\Registry\\Machine\\SYSTEM\\CurrentControlSet\\Services\\a690kmd\\Parameters",
+            L"SosiProbe", REG_DWORD, &zero, sizeof(zero));
+    }
+    A690Log2("sosi flag consumed", v, 0);
+    A690SosiProbe();
+}
+
 static VOID A690ProbeGpu(VOID)
 {
     RTL_QUERY_REGISTRY_TABLE q[2];
@@ -515,6 +634,7 @@ static NTSTATUS APIENTRY A690StartDevice(PVOID ctx, PDXGK_START_INFO start,
     a->Started = TRUE;
     A690ProbeGpu();
     A690MaybeSmmuIfProbe();
+    A690MaybeSosiProbe();
     A690Log2("StartDevice done", a->StartInfo.AdapterLuid.LowPart, 0);
     DbgPrint("A690KMD: WDDM adapter started (LUID=%08x:%08x)\n",
              start->AdapterLuid.HighPart, start->AdapterLuid.LowPart);
