@@ -714,6 +714,7 @@ typedef NTSTATUS (NTAPI *A690_PFN_IOMMU_DELETEDOMAIN)(PVOID Domain);
 typedef NTSTATUS (NTAPI *A690_PFN_IOMMU_ATTACH)(PVOID Domain, PDEVICE_OBJECT Pdo, ULONG Base, ULONG Count);
 typedef NTSTATUS (NTAPI *A690_PFN_IOMMU_DETACH)(PVOID Domain, PDEVICE_OBJECT Pdo, ULONG Id);
 
+NTSYSAPI PDEVICE_OBJECT NTAPI IoGetDeviceAttachmentBaseRef(PDEVICE_OBJECT DeviceObject);
 NTSYSAPI NTSTATUS NTAPI ZwOpenDirectoryObject(PHANDLE DirectoryHandle, ACCESS_MASK DesiredAccess,
                                               POBJECT_ATTRIBUTES ObjectAttributes);
 NTSYSAPI NTSTATUS NTAPI ZwQueryDirectoryObject(HANDLE DirectoryHandle, PVOID Buffer, ULONG BufferLength,
