@@ -46,6 +46,7 @@ static VOID A690Log2(const char *tag, ULONG_PTR v1, ULONG_PTR v2)
 #define A690_GPU_REG_PA 0x03D00000ULL   /* SC8280XP GPU register aperture */
 #define A690_GPU_REG_SIZE 0x40000u
 #define A690_GCC_PAGE_PA 0x00171000ULL  /* GCC GPU page: GCC base 0x100000 + 0x71000 */
+#define A690_GCC_PLL_PAGE_PA 0x00152000ULL /* GCC GPU GPLL0 src branches: GCC base + 0x52000 */
 #define A690_GPUCC_PA 0x03D90000ULL
 #define A690_GPUCC_SIZE 0x9000u
 
@@ -62,6 +63,10 @@ static VOID A690Log2(const char *tag, ULONG_PTR v1, ULONG_PTR v2)
 #define GPU_CC_CX_GDSCR          0x106cu
 #define GPU_CC_CX_GDS_HW_CTRL    0x1540u
 #define GPU_CC_HUB_AON_CBCR      0x1178u
+#define GPU_CC_HUB_CX_INT_CBCR   0x1204u
+#define GPU_CC_CX_SNOC_DVM_CBCR  0x108cu
+#define GPU_CC_CRC_AHB_CBCR      0x107cu
+#define GPU_CC_CB_CBCR           0x1170u
 #define GPU_CC_SMMU_VOTE_CBCR    0x5000u
 #define GPU_CC_GX_GDSCR          0x100cu
 #define GPU_CC_GX_CLAMP_IO_CTRL  0x1508u
@@ -104,16 +109,18 @@ static BOOLEAN A690BranchOn(volatile UCHAR *base, ULONG off)
 static BOOLEAN A690GpuPowerUp(void)
 {
     PHYSICAL_ADDRESS pa;
-    volatile UCHAR *gcc, *gpucc;
+    volatile UCHAR *gcc, *gpucc, *gccpll = NULL;
     ULONG v, status, i;
     BOOLEAN ok = FALSE;
 
     pa.QuadPart = A690_GCC_PAGE_PA;
     gcc = (volatile UCHAR *)MmMapIoSpaceEx(pa, PAGE_SIZE, PAGE_READWRITE | PAGE_NOCACHE);
+    pa.QuadPart = A690_GCC_PLL_PAGE_PA;
+    gccpll = (volatile UCHAR *)MmMapIoSpaceEx(pa, PAGE_SIZE, PAGE_READWRITE | PAGE_NOCACHE);
     pa.QuadPart = A690_GPUCC_PA;
     gpucc = (volatile UCHAR *)MmMapIoSpaceEx(pa, A690_GPUCC_SIZE,
                                              PAGE_READWRITE | PAGE_NOCACHE);
-    if (!gcc || !gpucc) {
+    if (!gcc || !gpucc || !gccpll) {
         A690Log2("gpu power map failed", (ULONG_PTR)gcc, (ULONG_PTR)gpucc);
         goto out;
     }
@@ -135,6 +142,12 @@ static BOOLEAN A690GpuPowerUp(void)
         A690Log2("gcc gpu ahb still off, abort", 0, 0);
         goto out;
     }
+    /* GPU GPLL0 source branches (gcc_gpu_gpll0_clk_src / div): without them the
+     * GCC GPU branches below stay halted even after enable is written. */
+    v = A690Rr(gccpll, 0);
+    A690Log2("gcc gpu gpll0 before", v, 0);
+    A690Rw(gccpll, 0, v | (1u << 15) | (1u << 16));
+    A690Log2("gcc gpu gpll0 after", A690Rr(gccpll, 0), 0);
     A690BranchOn(gcc, GCC_GPU_MEMNOC_GFX_CBCR);
     A690BranchOn(gcc, GCC_GPU_SNOC_DVM_CBCR);
     A690BranchOn(gcc, GCC_DDRSS_GPU_AXI_CBCR);
@@ -171,8 +184,12 @@ static BOOLEAN A690GpuPowerUp(void)
              A690Rr(gpucc, GPU_CC_HUB_AON_CBCR));
     A690BranchOn(gpucc, GPU_CC_CXO_CBCR);
     A690BranchOn(gpucc, GPU_CC_AHB_CBCR);
+    A690BranchOn(gpucc, GPU_CC_CRC_AHB_CBCR);
+    A690BranchOn(gpucc, GPU_CC_CB_CBCR);
+    A690BranchOn(gpucc, GPU_CC_CX_SNOC_DVM_CBCR);
     A690BranchOn(gpucc, GPU_CC_CX_GMU_CBCR);
     A690BranchOn(gpucc, GPU_CC_HUB_AON_CBCR);
+    A690BranchOn(gpucc, GPU_CC_HUB_CX_INT_CBCR);
     A690BranchOn(gpucc, GPU_CC_SMMU_VOTE_CBCR);
     A690Log2("cx_gmu_cbcr", A690Rr(gpucc, GPU_CC_CX_GMU_CBCR), 0);
     A690Log2("cxo_cbcr after", A690Rr(gpucc, GPU_CC_CXO_CBCR),
@@ -185,6 +202,8 @@ out:
         MmUnmapIoSpace((PVOID)gpucc, A690_GPUCC_SIZE);
     if (gcc)
         MmUnmapIoSpace((PVOID)gcc, PAGE_SIZE);
+    if (gccpll)
+        MmUnmapIoSpace((PVOID)gccpll, PAGE_SIZE);
     return ok;
 }
 
