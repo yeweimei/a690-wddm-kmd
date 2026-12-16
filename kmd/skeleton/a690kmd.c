@@ -1397,6 +1397,38 @@ static NTSTATUS APIENTRY A690QueryAdapterInfo(HANDLE hAdapter,
         *(UINT *)q->pOutputData = 0;
         return STATUS_SUCCESS;
 
+    case DXGKQAITYPE_WDDMDEVICECAPS: {
+        DXGK_WDDMDEVICECAPS c;
+        if (q->OutputDataSize < sizeof(c))
+            return STATUS_BUFFER_TOO_SMALL;
+        RtlZeroMemory(&c, sizeof(c));
+        c.WDDMVersion = DXGKDDI_WDDMv3_0;
+        RtlCopyMemory(q->pOutputData, &c, sizeof(c));
+        A690Log2("QAI wddmdevcaps", (ULONG_PTR)c.WDDMVersion, 0);
+        return STATUS_SUCCESS;
+    }
+
+    case DXGKQAITYPE_FRAMEBUFFERSAVESIZE: {
+        DXGK_FRAMEBUFFERSAVEAREA a;
+        if (q->OutputDataSize < sizeof(a))
+            return STATUS_BUFFER_TOO_SMALL;
+        a.MaximumSize = 0x400000; /* 4 MiB */
+        RtlCopyMemory(q->pOutputData, &a, sizeof(a));
+        A690Log2("QAI fbsavesize", (ULONG_PTR)a.MaximumSize, 0);
+        return STATUS_SUCCESS;
+    }
+
+    case DXGKQAITYPE_HARDWARERESERVEDRANGES: {
+        DXGK_HARDWARERESERVEDRANGES r;
+        if (q->OutputDataSize < sizeof(r))
+            return STATUS_BUFFER_TOO_SMALL;
+        r.NumRanges = 0;
+        r.pPhysicalRanges = NULL;
+        RtlCopyMemory(q->pOutputData, &r, sizeof(r));
+        A690Log2("QAI hwreservedranges", 0, 0);
+        return STATUS_SUCCESS;
+    }
+
     case DXGKQAITYPE_PHYSICAL_MEMORY_CAPS: {
         DXGK_PHYSICAL_MEMORY_CAPS c;
         if (q->OutputDataSize < sizeof(c))
