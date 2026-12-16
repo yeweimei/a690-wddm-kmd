@@ -297,8 +297,8 @@ static NTSTATUS A690QueryIfComplete(PDEVICE_OBJECT dev, PIRP irp, PVOID ctx)
     return STATUS_MORE_PROCESSING_REQUIRED;
 }
 
-static NTSTATUS A690QueryInterface(PDEVICE_OBJECT dev, const GUID *guid,
-                                   PINTERFACE iface, USHORT size, USHORT version)
+static NTSTATUS A690SendQueryInterface(PDEVICE_OBJECT dev, const GUID *guid,
+                                       PINTERFACE iface, USHORT size, USHORT version)
 {
     KEVENT ev;
     PIRP irp;
@@ -364,8 +364,8 @@ static VOID A690SmmuIfProbe(VOID)
                 if (!buf)
                     break;
                 ifc = (PINTERFACE)buf;
-                status = A690QueryInterface(dev, &A690_GUID_SMMU_IF, ifc,
-                                            sizes[i], 1);
+                status = A690SendQueryInterface(dev, &A690_GUID_SMMU_IF, ifc,
+                                                sizes[i], 1);
                 A690Log2("smmuif qry status/size", (ULONG_PTR)status, sizes[i]);
                 if (NT_SUCCESS(status)) {
                     A690Log2("smmuif iface sz/ver", ifc->Size, ifc->Version);
