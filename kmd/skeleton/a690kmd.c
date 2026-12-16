@@ -412,7 +412,7 @@ static VOID A690MaybeSmmuIfProbe(VOID)
     if (!NT_SUCCESS(RtlQueryRegistryValues(
             RTL_REGISTRY_ABSOLUTE,
             L"\\Registry\\Machine\\SYSTEM\\CurrentControlSet\\Services\\a690kmd\\Parameters",
-            q, NULL, NULL)) || v == 0) {
+            q, NULL, NULL)) || v != 1) {
         return;
     }
     {
@@ -974,7 +974,7 @@ static VOID A690MaybeIommuExProbe(VOID)
     if (!NT_SUCCESS(RtlQueryRegistryValues(
             RTL_REGISTRY_ABSOLUTE,
             L"\\Registry\\Machine\\SYSTEM\\CurrentControlSet\\Services\\a690kmd\\Parameters",
-            q, NULL, NULL)) || v != 1) {
+            q, NULL, NULL)) || v == 0) {
         return;
     }
     {
