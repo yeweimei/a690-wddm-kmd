@@ -18,4 +18,4 @@
 #define A690_GMU_CHIP_ID       0x06090000u   /* a690: core 6, major 9, minor 0 */
 #define A690_GMU_FW_PATH       L"\\SystemRoot\\System32\\drivers\\a690-gpu\\a660_gmu.bin"
 
-BOOLEAN A690GmuStart(A690_LOG_FN Log);
+BOOLEAN A690GmuStart(A690_LOG_FN Log, ULONG Phase);

@@ -1137,7 +1137,7 @@ static ULONG GmuCountNonZero(const VOID *Virtual, ULONG Size, ULONG *FirstWord)
     return nonzero;
 }
 
-static BOOLEAN GmuRun(A690_LOG_FN Log)
+static BOOLEAN GmuRun(A690_LOG_FN Log, ULONG Phase)
 {
     A690_GMU_RUN *run = &g_GmuRun;
     PHYSICAL_ADDRESS pa;
@@ -1165,6 +1165,12 @@ static BOOLEAN GmuRun(A690_LOG_FN Log)
     if (!GmuSetupSmmu(run)) {
         goto out;
     }
+    if (Phase == 0u) {
+        GmuLog(run, "gmu phase stop after smmu", 0, 0);
+        A690SmmuReportFaults(&run->Smmu);
+        ok = TRUE;
+        goto out;
+    }
     GmuHfiPrepare(run);
 
     if (!GmuReadFirmware(run, &run->Image, &run->ImageSize)) {
@@ -1173,6 +1179,10 @@ static BOOLEAN GmuRun(A690_LOG_FN Log)
     ok = GmuBoot(run, run->Image, run->ImageSize);
     GmuLog(run, "gmu boot returned", ok ? 1 : 0, 0);
     A690SmmuReportFaults(&run->Smmu);
+    if (Phase == 1u) {
+        GmuLog(run, "gmu phase stop after boot", ok ? 1 : 0, 0);
+        goto out;
+    }
 
     if (ok) {
         ok = GmuHfiStart(run);
@@ -1229,7 +1239,7 @@ out:
     return ok;
 }
 
-BOOLEAN A690GmuStart(A690_LOG_FN Log)
+BOOLEAN A690GmuStart(A690_LOG_FN Log, ULONG Phase)
 {
     if (g_GmuAttempted) {
         if (Log != NULL) {
@@ -1238,6 +1248,9 @@ BOOLEAN A690GmuStart(A690_LOG_FN Log)
         return g_GmuSucceeded;
     }
     g_GmuAttempted = TRUE;
-    g_GmuSucceeded = GmuRun(Log);
+    if (Phase > 2u) {
+        Phase = 2u;
+    }
+    g_GmuSucceeded = GmuRun(Log, Phase);
     return g_GmuSucceeded;
 }

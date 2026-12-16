@@ -192,7 +192,9 @@ out:
  * Hardware probe, gated by Services\a690kmd\Parameters\ProbeGpu:
  *   1 = read-only register read (MMIO map / unmap)
  *   2 = GPUCC/CX GDSC power-up sequence, then register read
- *   3 = power-up, GPU SMMU + GMU firmware/HFI bring-up, then register read
+ *   3 = power-up + GPU SMMU setup only
+ *   4 = + GMU firmware boot (no HFI)
+ *   5 = full GMU boot + HFI start (then register read)
  */
 static VOID A690ProbeGpu(VOID)
 {
@@ -228,8 +230,10 @@ static VOID A690ProbeGpu(VOID)
         A690Log2("gpu powerup ok", powerOk ? 1 : 0, probe);
     }
     if (probe >= 3) {
-        BOOLEAN gmuOk = powerOk ? A690GmuStart(A690Log2) : FALSE;
-        A690Log2("gmu start ok", gmuOk ? 1 : 0, probe);
+        /* 3 = SMMU setup only, 4 = SMMU + GMU boot, 5+ = full HFI start */
+        ULONG phase = probe - 3u;
+        BOOLEAN gmuOk = powerOk ? A690GmuStart(A690Log2, phase) : FALSE;
+        A690Log2("gmu start ok", gmuOk ? 1 : 0, phase);
     }
 
     pa.QuadPart = A690_GPU_REG_PA;
