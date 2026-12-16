@@ -520,6 +520,104 @@ static VOID A690SosiProbe(VOID)
     A690LogText("sosi probe done\r\n");
 }
 
+
+/* ---- qciommu IOCTL probe ----
+ * The qciommu driver (ACPI\QCOM068F\0, interface GUID {36079ae4...}) dispatches
+ * these IOCTL codes: 0x226010, 0x226014, 0x226018, 0x22a000, 0x22a004, 0x22a008
+ * (all METHOD_BUFFERED). Throw a 0x1000-byte zero buffer at each and log status.
+ */
+static VOID A690IoctlProbe(VOID)
+{
+    static const ULONG codes[] = {
+        0x226010u, 0x226014u, 0x226018u, 0x22a000u, 0x22a004u, 0x22a008u
+    };
+    PWSTR links = NULL, cur;
+    NTSTATUS status;
+    UINT i;
+
+    A690LogText("ioctl probe start\r\n");
+    status = IoGetDeviceInterfaces(&A690_GUID_SMMU_IF, NULL, 0, &links);
+    A690Log2("ioctl enum status", (ULONG_PTR)status, (ULONG_PTR)links);
+    if (!NT_SUCCESS(status) || !links)
+        return;
+    cur = links;
+    while (*cur) {
+        UNICODE_STRING sym;
+        PFILE_OBJECT file = NULL;
+        PDEVICE_OBJECT dev = NULL;
+        size_t len = 0;
+
+        RtlInitUnicodeString(&sym, cur);
+        status = IoGetDeviceObjectPointer(&sym, FILE_READ_DATA, &file, &dev);
+        A690Log2("ioctl devobj", (ULONG_PTR)status, (ULONG_PTR)dev);
+        if (NT_SUCCESS(status) && dev) {
+            for (i = 0; i < RTL_NUMBER_OF(codes); i++) {
+                PUCHAR buf = (PUCHAR)ExAllocatePool2(POOL_FLAG_NON_PAGED, 0x1000, A690_TAG);
+                KEVENT ev;
+                IO_STATUS_BLOCK iosb;
+                PIRP irp;
+                ULONG k;
+
+                if (!buf)
+                    break;
+                RtlZeroMemory(buf, 0x1000);
+                KeInitializeEvent(&ev, NotificationEvent, FALSE);
+                RtlZeroMemory(&iosb, sizeof(iosb));
+                irp = IoBuildDeviceIoControlRequest(codes[i], dev, buf, 0x1000,
+                                                    buf, 0x1000, FALSE, &ev, &iosb);
+                if (!irp) {
+                    A690Log2("ioctl build fail", codes[i], 0);
+                    ExFreePoolWithTag(buf, A690_TAG);
+                    continue;
+                }
+                status = IoCallDriver(dev, irp);
+                if (status == STATUS_PENDING) {
+                    KeWaitForSingleObject(&ev, Executive, KernelMode, FALSE, NULL);
+                    status = iosb.Status;
+                }
+                A690Log2("ioctl code/status", codes[i], (ULONG_PTR)status);
+                A690Log2("ioctl info", (ULONG_PTR)iosb.Information, 0);
+                for (k = 0; k < 8; k++)
+                    A690Log2("ioctl out", k, ((PULONG64)buf)[k]);
+                ExFreePoolWithTag(buf, A690_TAG);
+            }
+            ObDereferenceObject(file);
+        }
+        RtlStringCchLengthW(cur, 0x800, &len);
+        cur += len + 1;
+    }
+    ExFreePool(links);
+    A690LogText("ioctl probe done\r\n");
+}
+
+/* Separate one-shot registry switch: Services\a690kmd\Parameters\IoctlProbe=1 */
+static VOID A690MaybeIoctlProbe(VOID)
+{
+    RTL_QUERY_REGISTRY_TABLE q[2];
+    ULONG v = 0;
+
+    RtlZeroMemory(q, sizeof(q));
+    q[0].Flags = RTL_QUERY_REGISTRY_DIRECT | RTL_QUERY_REGISTRY_TYPECHECK;
+    q[0].Name = L"IoctlProbe";
+    q[0].EntryContext = &v;
+    q[0].DefaultType = (REG_DWORD << RTL_QUERY_REGISTRY_TYPECHECK_SHIFT) | REG_NONE;
+    if (!NT_SUCCESS(RtlQueryRegistryValues(
+            RTL_REGISTRY_ABSOLUTE,
+            L"\\Registry\\Machine\\SYSTEM\\CurrentControlSet\\Services\\a690kmd\\Parameters",
+            q, NULL, NULL)) || v != 1) {
+        return;
+    }
+    {
+        ULONG zero = 0;
+        (VOID)RtlWriteRegistryValue(
+            RTL_REGISTRY_ABSOLUTE,
+            L"\\Registry\\Machine\\SYSTEM\\CurrentControlSet\\Services\\a690kmd\\Parameters",
+            L"IoctlProbe", REG_DWORD, &zero, sizeof(zero));
+    }
+    A690Log2("ioctl flag consumed", v, 0);
+    A690IoctlProbe();
+}
+
 /* Separate one-shot registry switch: Services\a690kmd\Parameters\SosiProbe=1 */
 static VOID A690MaybeSosiProbe(VOID)
 {
@@ -642,6 +740,7 @@ static NTSTATUS APIENTRY A690StartDevice(PVOID ctx, PDXGK_START_INFO start,
     A690ProbeGpu();
     A690MaybeSmmuIfProbe();
     A690MaybeSosiProbe();
+    A690MaybeIoctlProbe();
     A690Log2("StartDevice done", a->StartInfo.AdapterLuid.LowPart, 0);
     DbgPrint("A690KMD: WDDM adapter started (LUID=%08x:%08x)\n",
              start->AdapterLuid.HighPart, start->AdapterLuid.LowPart);
