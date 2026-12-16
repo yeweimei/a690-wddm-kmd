@@ -26,6 +26,7 @@ a690kmd.sys = 1
 
 [A690Kmd.NT$ARCH$.10.0...19041]
 %DeviceDesc% = A690Kmd_Inst, ROOT\A690KMD
+%GpuDeviceDesc% = A690Gpu_Inst, ACPI\VEN_QCOM&DEV_0636
 
 [A690Kmd_Inst]
 FeatureScore = F8
@@ -59,12 +60,38 @@ StartType      = 3
 ErrorControl   = 0
 LoadOrderGroup = Video
 ServiceBinary  = %13%\a690kmd.sys
+AddReg         = A690Kmd_Service_AddReg
+
+
+; --- real GPU device (ACPI\VEN_QCOM&DEV_0636) install section: WDDM IOMMU route (B) ---
+[A690Gpu_Inst]
+FeatureScore = F8
+CopyFiles    = A690Kmd_Files
+AddReg       = A690Gpu_AddReg
+
+[A690Gpu_AddReg]
+HKR,, HardwareInformation.AdapterString, %REG_BINARY%, 41,00,36,00,39,00,30,00,20,00,4b,00,4d,00,44,00,20,00,73,00,6b,00,65,00,6c,00,65,00,74,00,6f,00,6e,00,00,00
+HKR,, HardwareInformation.ChipType,   %REG_BINARY%, 41,00,36,00,39,00,30,00,00,00
+HKR,, HardwareInformation.MemorySize, %REG_DWORD%, 0
+
+[A690Gpu_Inst.HW]
+AddReg = A690Gpu_HW_AddReg
+
+[A690Gpu_HW_AddReg]
+HKR,, DmaRemappingCompatible, %REG_DWORD%, 1
+
+[A690Gpu_Inst.Services]
+AddService = a690kmd, 0x00000002, A690Kmd_Service
+
+[A690Kmd_Service_AddReg]
+HKR,, DmaRemappingCompatible, %REG_DWORD%, 1
 
 [Strings]
 SPSVCINST_ASSOCSERVICE = 0x00000002
 Provider    = "A690 WDDM KMD Project"
 DiskName    = "A690 KMD skeleton"
 DeviceDesc  = "A690 KMD skeleton (root-enumerated test device)"
+GpuDeviceDesc = "A690 WDDM KMD (GPU test device)"
 ServiceDesc = "A690 KMD skeleton"
 REG_DWORD = 0x00010001
 REG_BINARY = 0x00000001

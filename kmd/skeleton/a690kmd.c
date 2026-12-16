@@ -1233,6 +1233,24 @@ static VOID APIENTRY A690ControlEtwLogging(BOOLEAN enable, ULONG flags, UCHAR le
     UNREFERENCED_PARAMETER(level);
 }
 
+static NTSTATUS APIENTRY A690BeginExclusiveAccess(HANDLE hAdapter,
+                                                  DXGKARG_BEGINEXCLUSIVEACCESS *a)
+{
+    UNREFERENCED_PARAMETER(hAdapter);
+    UNREFERENCED_PARAMETER(a);
+    A690Log2("BeginExclusiveAccess", 0, 0);
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS APIENTRY A690EndExclusiveAccess(HANDLE hAdapter,
+                                                DXGKARG_ENDEXCLUSIVEACCESS *a)
+{
+    UNREFERENCED_PARAMETER(hAdapter);
+    UNREFERENCED_PARAMETER(a);
+    A690Log2("EndExclusiveAccess", 0, 0);
+    return STATUS_SUCCESS;
+}
+
 static NTSTATUS APIENTRY A690QueryAdapterInfo(HANDLE hAdapter,
                                               const DXGKARG_QUERYADAPTERINFO *q)
 {
@@ -1261,9 +1279,10 @@ static NTSTATUS APIENTRY A690QueryAdapterInfo(HANDLE hAdapter,
         caps.SchedulingCaps.CancelCommandAware = 1;
         caps.MemoryManagementCaps.VirtualAddressingSupported = 1;
         caps.MemoryManagementCaps.GpuMmuSupported = 1;
+        caps.MemoryManagementCaps.IoMmuSecureModeSupported = 1;
         caps.MemoryManagementCaps.PagingNode = 0;
         caps.GpuEngineTopology.NbAsymetricProcessingNodes = A690_NODE_COUNT;
-        caps.WDDMVersion = DXGKDDI_WDDMv2;
+        caps.WDDMVersion = DXGKDDI_WDDMv3_0;
         caps.PreemptionCaps.GraphicsPreemptionGranularity =
             D3DKMDT_GRAPHICS_PREEMPTION_DMA_BUFFER_BOUNDARY;
         caps.PreemptionCaps.ComputePreemptionGranularity =
@@ -1377,6 +1396,29 @@ static NTSTATUS APIENTRY A690QueryAdapterInfo(HANDLE hAdapter,
             return STATUS_BUFFER_TOO_SMALL;
         *(UINT *)q->pOutputData = 0;
         return STATUS_SUCCESS;
+
+    case DXGKQAITYPE_PHYSICAL_MEMORY_CAPS: {
+        DXGK_PHYSICAL_MEMORY_CAPS c;
+        if (q->OutputDataSize < sizeof(c))
+            return STATUS_BUFFER_TOO_SMALL;
+        RtlZeroMemory(&c, sizeof(c));
+        c.HighestVisibleAddress.QuadPart = 0xFFFFFFFFFULL; /* 36-bit */
+        RtlCopyMemory(q->pOutputData, &c, sizeof(c));
+        A690Log2("QAI physmemcaps", (ULONG_PTR)c.HighestVisibleAddress.QuadPart, 0);
+        return STATUS_SUCCESS;
+    }
+
+    case DXGKQAITYPE_IOMMU_CAPS: {
+        DXGK_IOMMU_CAPS c;
+        if (q->OutputDataSize < sizeof(c))
+            return STATUS_BUFFER_TOO_SMALL;
+        RtlZeroMemory(&c, sizeof(c));
+        c.IommuIsolationSupported = 1;
+        c.DmaRemappingSupported = 1;
+        RtlCopyMemory(q->pOutputData, &c, sizeof(c));
+        A690Log2("QAI iommucaps", (ULONG_PTR)c.Value, 0);
+        return STATUS_SUCCESS;
+    }
 
     default:
         /* perf data queries (24..26) are optional: return zeroed data */
@@ -1796,7 +1838,7 @@ DriverEntry(
     A690LogOpen();
     A690Log2("DriverEntry", (ULONG_PTR)DriverObject, 0);
     RtlZeroMemory(&init, sizeof(init));
-    init.Version = DXGKDDI_INTERFACE_VERSION_WDDM2_0;
+    init.Version = DXGKDDI_INTERFACE_VERSION_WDDM3_0;
     init.DxgkDdiAddDevice = A690AddDevice;
     init.DxgkDdiStartDevice = A690StartDevice;
     init.DxgkDdiStopDevice = A690StopDevice;
@@ -1813,6 +1855,8 @@ DriverEntry(
     init.DxgkDdiUnload = A690Unload;
     init.DxgkDdiQueryInterface = A690QueryInterface;
     init.DxgkDdiControlEtwLogging = A690ControlEtwLogging;
+    init.DxgkDdiBeginExclusiveAccess = A690BeginExclusiveAccess;
+    init.DxgkDdiEndExclusiveAccess = A690EndExclusiveAccess;
     init.DxgkDdiQueryAdapterInfo = A690QueryAdapterInfo;
     init.DxgkDdiCreateDevice = A690CreateDevice;
     init.DxgkDdiDestroyDevice = A690DestroyDevice;
