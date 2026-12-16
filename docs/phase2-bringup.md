@@ -243,3 +243,37 @@
 ### 下一步
 - 继续追 `DAT_140228e18` 指针的初始化来源（或确认它是否为 QCDX 从 dxgkrnl 拿到的 callback 表）。
 - 继续 qciommu 6 个 IOCTL（0x226010/14/18、0x22a000/04/08）的语义与参数布局，考虑在 KMD 里给 qciommu 设备对象发这些 IOCTL 实测。
+
+## 2026-12-16 21:4x：qciommu IOCTL 实测（全 NOT_SUPPORTED）+ IoGetIommuInterface（成功）
+
+### IoctlProbe：直接给 qciommu 设备对象发 6 个 IOCTL
+- 用 `IoGetDeviceInterfaces({36079ae4})` → `IoGetDeviceObjectPointer` 得到设备对象后，
+  `IoBuildDeviceIoControlRequest(code, dev, buf, 0x1000, buf, 0x1000, FALSE, &ev, &iosb)`（METHOD_BUFFERED，全零输入），
+  依次发 `0x226010/0x226014/0x226018/0x22a000/0x22a004/0x22a008`。
+- 结果：**6 个全部返回 `0xC00000BB`（STATUS_NOT_SUPPORTED）**，Information=0，输出缓冲全零。
+  → 该设备对象（IoGetDeviceObjectPointer 打开的接口设备）的 IRP_MJ_DEVICE_CONTROL 不分发这些码；
+  可能不是同一个分发队列（如 DMF 队列要求特定会话/句柄，或走 IRP_MJ_INTERNAL_DEVICE_CONTROL / 其它设备对象）。
+- qciommu 是 DMF 框架（`Dmf_DeviceInterfaceTarget`、`Dmf_IoctlHandler`、`Dmf_RingBuffer` 等字符串），
+  6 个 handler 都经 DAT_14006faf8 的 DMF 帮助表取 Irp 输入/输出缓冲，最终 worker（如 FUN_140085098 → FUN_1400656b8）
+  依赖 DMF module 上下文/客户端表（按 param_2 指针匹配客户端）。
+
+### IoGetIommuInterface（ntoskrnl 标准 IOMMU 接口）
+- qciommu.sys / qcsmmu8280.sys 都从 ntoskrnl **import `IoGetIommuInterface`**；qcdxkm8280.sys 没 import（QCDX 走它自己的接口机制）。
+- 它是 wdm.h 的公开 API（WIN10_RS4+）：`NTSTATUS IoGetIommuInterface(ULONG Version, PDMA_IOMMU_INTERFACE InterfaceOut)`，
+  `DMA_IOMMU_INTERFACE` = Version + (CreateDomain, DeleteDomain, AttachDevice, DetachDevice, FlushDomain,
+  FlushDomainByVaList, QueryInputMappings, MapLogicalRange, UnmapLogicalRange, MapIdentityRange, UnmapIdentityRange,
+  SetDeviceFaultReporting, ConfigureDomain) 共 13 个指针（结构约 0x70 字节）。
+- 我们 KMD 里用 `MmGetSystemRoutineAddress(L"IoGetIommuInterface")` 解析到 `0xFFFFF80091F30720`，
+  调用 `(1, &iface)` → **STATUS_SUCCESS**，Version=1，13 个指针全部非零（值分布在 0xFFFFF80091CE7xxx–91F08xxx）。
+- **CreateDomain(TRUE, &dom) → STATUS_SUCCESS**（dom=0xFFFFF9C126CF5290），DeleteDomain 成功；
+  CreateDomain(FALSE) 也成功、Delete 成功。
+- 原型（wdm.h）：
+  - `CreateDomain(BOOLEAN OsManagedPageTable, PIOMMU_DMA_DOMAIN *DomainOut)`：TRUE=HAL 管页表（可用 Map/Unmap），FALSE=调用者管（可用 Configure/Flush）
+  - `AttachDevice(Domain, PDEVICE_OBJECT PhysicalDeviceObject, ULONG InputMappingIdBase, ULONG MappingCount)`
+  - `MapLogicalRange(Domain, Permissions, PMDL Mdl, ULONGLONG LogicalAddress)`
+  - V2 还有 CreateDevice(DeviceObject, config, &DmaDeviceOut)、CreateDomainEx 等。
+- 备注：要 attach 需要目标设备的 PDO（GPU 的 ACPI PDO / SID/InputMappingId），我们目前只有 ROOT 测试设备的 PDO。
+
+### 下一步
+- 弄清 `IoGetIommuInterface` 的域是否覆盖 GPU SMMU（SID5）：搜 qcsmmu 中 IoGetIommuInterface 调用点上下文；或查 ACPI IORT 里 GPU 的 InputMappingId。
+- 试 AttachDevice(domain, GPU 的 PDO, InputMappingIdBase=SID, MappingCount=1) + MapLogicalRange 实测（注意别动原厂 GPU 驱动的正常映射）。
