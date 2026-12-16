@@ -8,6 +8,8 @@
 #include <ntstrsafe.h>
 #include <dispmprt.h>
 
+#include "a690_gmu.h"
+
 #define A690_TAG 'D69A'
 
 static HANDLE g_LogHandle = NULL;
@@ -190,6 +192,7 @@ out:
  * Hardware probe, gated by Services\a690kmd\Parameters\ProbeGpu:
  *   1 = read-only register read (MMIO map / unmap)
  *   2 = GPUCC/CX GDSC power-up sequence, then register read
+ *   3 = power-up, GPU SMMU + GMU firmware/HFI bring-up, then register read
  */
 static VOID A690ProbeGpu(VOID)
 {
@@ -197,6 +200,7 @@ static VOID A690ProbeGpu(VOID)
     ULONG probe = 0;
     PHYSICAL_ADDRESS pa;
     PUCHAR base;
+    BOOLEAN powerOk = FALSE;
 
     RtlZeroMemory(q, sizeof(q));
     q[0].Flags = RTL_QUERY_REGISTRY_DIRECT | RTL_QUERY_REGISTRY_TYPECHECK;
@@ -210,8 +214,12 @@ static VOID A690ProbeGpu(VOID)
         return;
     }
     if (probe >= 2) {
-        BOOLEAN ok = A690GpuPowerUp();
-        A690Log2("gpu powerup ok", ok ? 1 : 0, probe);
+        powerOk = A690GpuPowerUp();
+        A690Log2("gpu powerup ok", powerOk ? 1 : 0, probe);
+    }
+    if (probe >= 3) {
+        BOOLEAN gmuOk = powerOk ? A690GmuStart(A690Log2) : FALSE;
+        A690Log2("gmu start ok", gmuOk ? 1 : 0, probe);
     }
 
     pa.QuadPart = A690_GPU_REG_PA;

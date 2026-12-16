@@ -237,18 +237,25 @@ $inc = @(
     $wdfInclude
 )
 
-$obj = Join-Path $objDir 'a690kmd.obj'
 $pdb = Join-Path $OutDir 'a690kmd.pdb'
 $clArgs = @(
     '/nologo', '/c', '/kernel', '/Zi', '/W4', '/WX', '/O2', '/Oy-', '/GS-', '/Gy', '/GF',
     '/Zp8', '/Zc:wchar_t-', '/Zc:forScope', '/Zc:inline', '/fp:precise',
-    '/wd4146', '/wd4214', '/wd4201', '/wd4324', '/FS', "/Fd$pdb"
+    '/wd4146', '/wd4214', '/wd4201', '/wd4324', '/FS'
 ) + ($defs | ForEach-Object { "/D$_" }) + ($inc | ForEach-Object { "/I$_" })
 
-Write-Host "Compiling a690kmd.c with $cl"
-& $cl @clArgs "/Fo$obj" (Join-Path $PSScriptRoot 'a690kmd.c')
-if ($LASTEXITCODE -ne 0) {
-    throw "cl.exe failed with exit code $LASTEXITCODE"
+$sources = @('a690kmd.c', 'a690_smmu.c', 'a690_gmu.c')
+$objs = @()
+foreach ($src in $sources) {
+    $name = [IO.Path]::GetFileNameWithoutExtension($src)
+    $obj = Join-Path $objDir "$name.obj"
+    $objPdb = Join-Path $objDir "$name.pdb"
+    Write-Host "Compiling $src with $cl"
+    & $cl @clArgs "/Fd$objPdb" "/Fo$obj" (Join-Path $PSScriptRoot $src)
+    if ($LASTEXITCODE -ne 0) {
+        throw "cl.exe failed on $src with exit code $LASTEXITCODE"
+    }
+    $objs += $obj
 }
 
 $sysPath = Join-Path $pkgDir 'a690kmd.sys'
@@ -260,7 +267,7 @@ $linkArgs = @(
     '/IGNORE:4198,4010,4037,4039,4065,4070,4078,4087,4089,4221,4108,4088,4218,4235',
     "/LIBPATH:$wdkLib", "/LIBPATH:$wdfLib",
     "/OUT:$sysPath", "/PDB:$pdb", "/MAP:$(Join-Path $OutDir 'a690kmd.map')"
-) + @($obj) + @(
+) + $objs + @(
     'BufferOverflowFastFailK.lib', 'ntoskrnl.lib', 'hal.lib', 'displib.lib', 'ntstrsafe.lib', 'libcntpr.lib'
 )
 
