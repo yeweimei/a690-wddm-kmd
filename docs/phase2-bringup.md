@@ -103,3 +103,15 @@
 ## 下一步
 1. 在 QCDX 里定位对 `{36079AE4-...}` 的引用，确认它是 PnP 接口查询（IRP_MN_QUERY_INTERFACE / IoGetDeviceInterfaces）的 GUID。
 2. 若是，则自研 KMD 可以用同一 GUID 向 qcsmmu 查询接口，拿到 SMMU 域/映射函数表，从而不裸写 SMMU 寄存器。
+
+## 2026-12-16 17:xx：Ghidra 反编译 QCDX/qcsmmu 找到 SMMU 接口机制
+
+- 搭好 Ghidra 12.2 + JDK25（`~/ghidra_12.2_PUBLIC`，工程 `/tmp/ghidra_proj`：Qcsmmu / Qcdx）。
+- QCDX `VedInitSMMUInterface`（`FUN_1403a0a60`）按芯片 ID（`param+0x61f0`）选 SMMU 接口 GUID：
+  - 我们的机型走 `{36079AE4-78E8-452D-AF50-0CFF78B2F1CA}`（QCDX VA 0x1401f8350）；
+  - 其他变体：`{665E0F8E-ADD3-49D1-91BC-5540C5F57FBA}`、`{C461B828-B8AD-4113-939A-8934272F9102}`；
+  - 另一个接口 GUID `{B7DDB2A6-7C10-4129-81CC-4BC52B48ED95}` 也来自同一张 GUID 表（qcsmmu 的 `.rdata` 0x14005b090/0x14005b0f0）。
+- `VedInitSMMUInterface` 随后调用 `RegisterInterfaceCb` / `ActivateInterfaceCb`（来自某个平台接口注册机制），拿到一个 **0x588 字节的 SMMU info 结构**（含函数指针表），并调用其回调（如 `puVar11[7]` 取 context/cb 数、`puVar11[0x2f]` 取 ARID/CB 信息、`puVar11[0x31]` 等）——说明 QCDX 是通过 qcsmmu 提供的 **SMMU 接口**做域/CB 管理的。
+- qcsmmu 端的反编译：读注册表 `Parameters\N\Guid` 把实例绑定到 GUID，并按 GUID 选寄存器初始化表；`9833C712-...`（Parameters\1）是 GPU SMMU 实例的标识 GUID。
+- 下一步：找到 `RegisterInterfaceCb`/`ActivateInterfaceCb` 的提供方（QCDX 从哪个平台接口/设备获得这些回调），以及 SMMU info 0x588 结构（函数表）的布局；之后自研 KMD 才能用同样方式获取 GPU SMMU 接口。
+- Ghidra 反编译还显示 qcsmmu 有 `VedSmmuV3.c` 对应的 SMMU 接口实现（VedInitSMMUInterface / SMMU info struct）。
