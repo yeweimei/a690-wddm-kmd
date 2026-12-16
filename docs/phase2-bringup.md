@@ -206,3 +206,40 @@
 - `DAT_140228e18+0x538` 实际指向 `0x140229350`（`DAT_140229350` 低 32 位 + `DAT_140229354` 高位组成）。
   这两个值由 `FUN_14008a680` 从一个运行时读到的 blob 填充：`FUN_14008a4f0()` → `FUN_1403d9818/FUN_1403d96f8`（疑似 ACPI/固件表读取）→ 在 buffer 中找 0x53 + 4 字节签名字（`DAT_14017aa20`）→ `MmMapIoSpaceEx` 映射物理地址 → 取 `puVar2[0x17]/[0x18]` 等。
 - 结论/待查：QCDX 的“接口激活”最后是调用由一张固件/ACPI blob 提供的函数表（0x140228e18 这一大片 BSS 全局由 blob 填充），继续追 blob 的来源（`FUN_1403d96f8` 是哪个 ACPI 方法/接口）。
+
+## 2026-12-16 21:1x：SosiProbe 成功 + 崩溃根因（ARM64 设备内存对齐）修正
+
+### 崩溃与修复（重要教训）
+- 部署 SosiProbe 后连续两次 BugCheck `0x7e`，参数 1 `0x80000002`（STATUS_DATATYPE_MISALIGNMENT），异常地址在 a690kmd.sys 同一 RVA `0x42f4`（两次 KASLR 基址不同，但偏移相同）。
+- Small kernel dump 解析（PAGEDU64 头：0x38 BugCheckCode，0x40.. 参数；模块记录 0x40 字节、名字在 +0x18、base +0x30、end +0x38）→ 反汇编 a690kmd.sys RVA 0x42f4：
+  `ldur q17, [x19, #0x7c]` —— `RtlCopyMemory(nm, p + 0x7c, 32)` 被编译器内联成 16 字节向量加载，
+  而 p 是 `MmMapIoSpaceEx` 映射的**设备内存**，0x7c 非 16 字节对齐 → ARM64 对齐异常。
+- 修复（commit `ed0e88f`）：改按 4 字节对齐的 `volatile UINT32` 读，再逐字拷进名字缓冲。
+- 教训：
+  - 从 `MmMapIoSpaceEx`/设备内存读数据**只能用自然对齐的标量/32 位访问**，别用 `RtlCopyMemory`（编译器会生成 ldp/ldur q 的 16 字节访问）；被优化过的 memcpy 尤其危险。
+  - 崩溃/重启会丢失未刷盘的日志与注册表写入（one-shot 标志看起来“没被消费”），但不影响 one-shot 安全性。
+  - 部署时必须先 `pnputil /delete-driver oemXX.inf /uninstall`，否则 devcon/pnputil 会用 DriverStore 里旧的 sys；并且 CI 每次构建都会生成新测试证书（`-TestSign`），新 `a690kmd-test.cer` 必须放到安装目录并 addstore，否则 0x800B0109 签名校验失败。
+
+### SosiProbe 结果（QCDX DSDT "SOSI" 结构，0xb8 字节已 dump）
+- 流程全部跑通：`ZwQuerySystemInformation(0x4c=SystemFirmwareTableInformation, {sig='ACPI', action=1, id='DSDT', len}, ...)` 读到 DSDT（0x21A65=137829 字节）→ 搜到 "SOSI"（偏移 0x151）→ qword@+5 = 物理地址 `0x809071E0` → `MmMapIoSpaceEx(pa, 0xb8)` 成功。
+- 结构内容（u32 index: value）：
+  ```
+  [0]=0xF (version)  [1]=0x1C1  [2]=0x10001  [3..0xA]=0
+  [0xB]=0x14A  [0xC]=2  [0xD]=0xB  [0xE]=0x10000  [0xF]=0
+  [0x10]=2  [0x11]=0x1002F  [0x12]=0x20000  [0x13]=0x10030  [0x14]=0x20002
+  [0x15]=0x10031  [0x16]=0x20002  [0x17]=3  [0x18]=0x53E7845F  [0x19]=5
+  [0x1A]=0xF0  [0x1B]=0x71  [0x1C]=6  [0x1D]=0x14  [0x1E]=0x428
+  [0x1F..0x21] = "SCP_MAKENA" (name 字符串)
+  [0x22..0x26]=0  [0x27]=1  [0x28]=0xB0  [0x29]=0xF  [0x2A]=0xB4  [0x2B..0x2D]=0
+  ```
+- `FUN_14008a680` 把其中若干字段缓存到 `DAT_140229334` 起的一组全局；`0x17/0x18` 合成的 `0x53E7845F00000003` 不是函数指针。
+
+### 修正：DAT_140228e18 是“指针变量”
+- 反汇编 `FUN_14031b300`：`ldr x8,[x27,#0xe18]; ldr x20,[x8,#0x538]; ... blr x20` → **x8 = *(0x140228e18)**，再取 `[x8+0x538]`。
+  所以 `DAT_140228e18+0x538 = 0x140229350` 的对应关系不成立（0x140229350 只是 SOSI 缓存的一个 u32 字段）。
+- 该全局指针运行时的值/由谁初始化尚未知（镜像 .data 里该 qword 是 `0x014200a500007098` 形态，无直接 store 引用）。
+- 附：DSDT 里同一 `\_SB_` 作用域的命名对象还有 TCMA=0x8089E000、TCML=0x2000、SJTG、RMTB/RMTX/RFMB/RFMS/RFAB/RFAS、PRP0..PRP6 等。
+
+### 下一步
+- 继续追 `DAT_140228e18` 指针的初始化来源（或确认它是否为 QCDX 从 dxgkrnl 拿到的 callback 表）。
+- 继续 qciommu 6 个 IOCTL（0x226010/14/18、0x22a000/04/08）的语义与参数布局，考虑在 KMD 里给 qciommu 设备对象发这些 IOCTL 实测。
