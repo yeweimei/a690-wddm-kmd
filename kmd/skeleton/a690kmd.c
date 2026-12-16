@@ -703,155 +703,51 @@ static VOID A690MaybeIommuProbe(VOID)
 }
 
 
-/* ---- IOMMU attach probe: find GPU ACPI PDO (HWID DEV_0636), AttachDevice on a new domain ---- */
-typedef struct _A690_OBJ_DIR_INFO {
-    UNICODE_STRING Name;
-    UNICODE_STRING TypeName;
-} A690_OBJ_DIR_INFO;
-
+/* ---- IOMMU attach probe: get GPU PDO via the display-adapter device interface, try AttachDevice ---- */
 typedef NTSTATUS (NTAPI *A690_PFN_IOMMU_CREATEDOMAIN)(BOOLEAN OsManaged, PVOID *DomainOut);
 typedef NTSTATUS (NTAPI *A690_PFN_IOMMU_DELETEDOMAIN)(PVOID Domain);
 typedef NTSTATUS (NTAPI *A690_PFN_IOMMU_ATTACH)(PVOID Domain, PDEVICE_OBJECT Pdo, ULONG Base, ULONG Count);
 typedef NTSTATUS (NTAPI *A690_PFN_IOMMU_DETACH)(PVOID Domain, PDEVICE_OBJECT Pdo, ULONG Id);
 
 NTSYSAPI PDEVICE_OBJECT NTAPI IoGetDeviceAttachmentBaseRef(PDEVICE_OBJECT DeviceObject);
-NTSYSAPI NTSTATUS NTAPI ZwOpenDirectoryObject(PHANDLE DirectoryHandle, ACCESS_MASK DesiredAccess,
-                                              POBJECT_ATTRIBUTES ObjectAttributes);
-NTSYSAPI NTSTATUS NTAPI ZwQueryDirectoryObject(HANDLE DirectoryHandle, PVOID Buffer, ULONG BufferLength,
-                                               BOOLEAN ReturnSingleEntry, BOOLEAN RestartScan,
-                                               PULONG Context, PULONG ReturnLength);
 
-static BOOLEAN A690WcsContains(const WCHAR *hay, const WCHAR *needle)
-{
-    ULONG i, j;
-    if (!hay || !needle)
-        return FALSE;
-    for (i = 0; hay[i]; i++) {
-        for (j = 0; needle[j] && hay[i + j] == needle[j]; j++)
-            ;
-        if (!needle[j])
-            return TRUE;
-    }
-    return FALSE;
-}
+/* {5b45201d-f2f2-4f3b-85bb-30ff1f953599} is registered on the GPU ACPI device
+ * (ACPI\VEN_QCOM&DEV_0636&SUBSYS_QRD08280&REV_1823\0), one of its 9 device interfaces. */
+static const GUID A690_GUID_DISPLAY_IF =
+    { 0x5b45201d, 0xf2f2, 0x4f3b, { 0x85, 0xbb, 0x30, 0xff, 0x1f, 0x95, 0x35, 0x99 } };
 
 static PDEVICE_OBJECT A690FindGpuPdo(PFILE_OBJECT *OutFile)
 {
-    HANDLE h = NULL;
-    UNICODE_STRING dn;
-    OBJECT_ATTRIBUTES oa;
+    PWSTR links = NULL, cur;
     NTSTATUS st;
-    UCHAR buf[0x400];
-    ULONG ctx = 0;
     PDEVICE_OBJECT found = NULL;
-    ULONG scanned = 0;
-    ULONG propOk = 0;
 
     *OutFile = NULL;
-    RtlInitUnicodeString(&dn, L"\\Device");
-    InitializeObjectAttributes(&oa, &dn, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, NULL, NULL);
-    st = ZwOpenDirectoryObject(&h, DIRECTORY_QUERY | DIRECTORY_TRAVERSE, &oa);
-    A690Log2("iommuatt dir open", (ULONG_PTR)st, 0);
-    if (!NT_SUCCESS(st))
+    st = IoGetDeviceInterfaces(&A690_GUID_DISPLAY_IF, NULL, 0, &links);
+    A690Log2("iommuatt enum status", (ULONG_PTR)st, (ULONG_PTR)links);
+    if (!NT_SUCCESS(st) || !links)
         return NULL;
+    cur = links;
+    while (*cur) {
+        UNICODE_STRING sym;
+        PFILE_OBJECT file = NULL;
+        PDEVICE_OBJECT dev = NULL;
+        size_t len = 0;
 
-    for (;;) {
-        A690_OBJ_DIR_INFO *e;
-        st = ZwQueryDirectoryObject(h, buf, sizeof(buf), TRUE, FALSE, &ctx, NULL);
-        if (!NT_SUCCESS(st))
+        A690LogWide("iommuatt link", cur);
+        RtlInitUnicodeString(&sym, cur);
+        st = IoGetDeviceObjectPointer(&sym, FILE_READ_DATA, &file, &dev);
+        A690Log2("iommuatt open", (ULONG_PTR)st, (ULONG_PTR)dev);
+        if (NT_SUCCESS(st) && dev) {
+            found = dev;
+            *OutFile = file;
             break;
-        e = (A690_OBJ_DIR_INFO *)buf;
-        if (e->Name.Length == 16 && e->Name.Buffer && e->Name.Buffer[0] == L'0') {
-            WCHAR full[64];
-            UNICODE_STRING path;
-            PFILE_OBJECT file = NULL;
-            PDEVICE_OBJECT dev = NULL;
-
-            RtlStringCbPrintfW(full, sizeof(full), L"\\Device\\%wZ", &e->Name);
-            RtlInitUnicodeString(&path, full);
-            st = IoGetDeviceObjectPointer(&path, FILE_READ_DATA, &file, &dev);
-            if (NT_SUCCESS(st) && dev) {
-                WCHAR hwid[0x200];
-                ULONG rlen = 0;
-                scanned++;
-                hwid[0] = 0;
-                {
-                    NTSTATUS st2 = IoGetDeviceProperty(dev, DevicePropertyHardwareID,
-                                                       sizeof(hwid), hwid, &rlen);
-                    if (NT_SUCCESS(st2)) {
-                        propOk++;
-                        if (propOk <= 3)
-                            A690LogWide("iommuatt hwid", hwid);
-                    }
-                    if (scanned <= 3 && dev->DriverObject && dev->DriverObject->DriverName.Buffer)
-                        A690LogWide("iommuatt drv", dev->DriverObject->DriverName.Buffer);
-                    if (NT_SUCCESS(st2) && A690WcsContains(hwid, L"DEV_0636")) {
-                        A690Log2("iommuatt gpu candidate", (ULONG_PTR)dev, (ULONG_PTR)file);
-                        found = dev;
-                        *OutFile = file;
-                        break;
-                    }
-                }
-                ObDereferenceObject(file);
-            }
         }
+        RtlStringCchLengthW(cur, 0x800, &len);
+        cur += len + 1;
     }
-    ZwClose(h);
-    A690Log2("iommuatt dir scanned", scanned, (ULONG_PTR)found);
-    A690Log2("iommuatt propok", propOk, 0);
+    ExFreePool(links);
     return found;
-}
-
-static VOID A690IommuAttachProbe(VOID)
-{
-    UNICODE_STRING fn;
-    A690_PFN_GET_IOMMU_IFACE pfn;
-    UCHAR iface[0x80];
-    NTSTATUS st;
-    PVOID dom = NULL;
-    PFILE_OBJECT file = NULL;
-    PDEVICE_OBJECT dev, pdo;
-    static const ULONG ids[] = { 0x303000cu, 0x3030000u, 0u, 5u };
-    UINT i;
-
-    A690LogText("iommuatt probe start\r\n");
-    RtlInitUnicodeString(&fn, L"IoGetIommuInterface");
-    pfn = (A690_PFN_GET_IOMMU_IFACE)MmGetSystemRoutineAddress(&fn);
-    if (!pfn) {
-        A690LogText("iommuatt no fn\r\n");
-        return;
-    }
-    RtlZeroMemory(iface, sizeof(iface));
-    st = pfn(1u, iface);
-    A690Log2("iommuatt iface st", (ULONG_PTR)st, 0);
-    if (!NT_SUCCESS(st))
-        return;
-
-    st = ((A690_PFN_IOMMU_CREATEDOMAIN)((PULONG64)iface)[1])(TRUE, &dom);
-    A690Log2("iommuatt createdomain", (ULONG_PTR)st, (ULONG_PTR)dom);
-    if (!NT_SUCCESS(st) || !dom)
-        return;
-
-    dev = A690FindGpuPdo(&file);
-    A690Log2("iommuatt gpu dev", (ULONG_PTR)dev, (ULONG_PTR)file);
-    if (dev) {
-        pdo = IoGetDeviceAttachmentBaseRef(dev);
-        A690Log2("iommuatt gpu pdo", (ULONG_PTR)pdo, (ULONG_PTR)(dev == pdo));
-        if (pdo) {
-            for (i = 0; i < RTL_NUMBER_OF(ids); i++) {
-                st = ((A690_PFN_IOMMU_ATTACH)((PULONG64)iface)[3])(dom, pdo, ids[i], 1);
-                A690Log2("iommuatt attach id/st", ids[i], (ULONG_PTR)st);
-                if (NT_SUCCESS(st)) {
-                    st = ((A690_PFN_IOMMU_DETACH)((PULONG64)iface)[4])(dom, pdo, ids[i]);
-                    A690Log2("iommuatt detach id/st", ids[i], (ULONG_PTR)st);
-                }
-            }
-            ObDereferenceObject(pdo);
-        }
-        ObDereferenceObject(file);
-    }
-    ((A690_PFN_IOMMU_DELETEDOMAIN)((PULONG64)iface)[2])(dom);
-    A690LogText("iommuatt probe done\r\n");
 }
 
 /* Separate one-shot registry switch: Services\a690kmd\Parameters\IommuAttachProbe=1 */
