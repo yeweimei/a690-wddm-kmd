@@ -1391,10 +1391,16 @@ static NTSTATUS APIENTRY A690QueryAdapterInfo(HANDLE hAdapter,
     }
 
     case DXGKQAITYPE_64BITONLYCAPS:
-    case DXGKQAITYPE_PAGINGPROCESSGPUVASIZE:
         if (q->OutputDataSize < sizeof(UINT))
             return STATUS_BUFFER_TOO_SMALL;
         *(UINT *)q->pOutputData = 0;
+        return STATUS_SUCCESS;
+
+    case DXGKQAITYPE_PAGINGPROCESSGPUVASIZE:
+        if (q->OutputDataSize < sizeof(UINT))
+            return STATUS_BUFFER_TOO_SMALL;
+        *(UINT *)q->pOutputData = 1024; /* MB */
+        A690Log2("QAI pagingprocessgpuva", 1024, 0);
         return STATUS_SUCCESS;
 
     case DXGKQAITYPE_GPUVERSION: {
