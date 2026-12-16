@@ -339,3 +339,24 @@
 - 结论：V1 AttachDevice 与 V2 CreateDevice 都因 **OBJECT_IN_USE** 失败 —— GPU 设备已被现有 IOMMU 机制占用/挂着
   （默认 DMA 域或别的 owner），我们拿不到它的 `IOMMU_DMA_DEVICE` token 就无法 DetachDeviceEx。
 - 附带：`QueryInputMappings` 在此 OS 版本返回 STATUS_NOT_IMPLEMENTED。
+
+## 2026-12-16 23:5x – 12-17 00:1x：B 路线——把真实 GPU 设备切到自研 KMD（WDDM3.0）
+
+- 版本：`DXGKDDI_INTERFACE_VERSION` 0x5023 (WDDM2.0) → **0xF003 (WDDM3.0)**（常量在 SDK 的 d3dukmdt.h：
+  WDDM2_9=0xE003, WDDM3_0=0xF003）；`init.Version = DXGKDDI_INTERFACE_VERSION_WDDM3_0`；
+  `DXGK_DRIVERCAPS.WDDMVersion = DXGKDDI_WDDMv3_0`；加了 `IoMmuSecureModeSupported=1`、`DxgkDdiBeginExclusiveAccess/EndExclusiveAccess`。
+- QueryAdapterInfo 新增并已实测被 dxgkrnl 询问：
+  - 0x1D(29) WDDMDEVICECAPS → WDDMVersion 0x3000（在 StartDevice 之前被问）
+  - 0x22(34) PHYSICAL_MEMORY_CAPS → HighestVisibleAddress=0xFFFFFFFFF (36-bit)
+  - 0x23(35) IOMMU_CAPS → 0x5 = IommuIsolationSupported|DmaRemappingSupported
+  - 0x15(21) FRAMEBUFFERSAVESIZE → 4 MiB；0x16(22) HARDWARERESERVEDRANGES → 空；0x1B(27) GPUVERSION → Bios "0000"/Arch "A690"
+- INF 增加 ACPI\VEN_QCOM&DEV_0636 的安装段（`A690Gpu_Inst`）+ Hardware/Service 键 `DmaRemappingCompatible=1`；
+  `pnputil /add-driver /install` 认为“up-to-date”不换，用 **`devcon update .\a690kmd.inf "ACPI\VEN_QCOM&DEV_0636"`** 强制换（成功）。
+- 切换过程：GPU 设备现 driver=oem128/159 (a690kmd, 0.0.0.1)；vendor 原 driver（oem161 = qcdx8280-2026.inf,
+  30.0.4375.5500）仍在 DriverStore：`qcdx8280-2026.inf_arm64_72d6003ed059a4bc`，可回滚。
+- 迭代修掉了造成 `CM_PROB_FAILED_POST_START` 的 QAI unsupported：WDDMDEVICECAPS→0x3000、FRAMEBUFFERSAVESIZE、
+  HARDWARERESERVEDRANGES、GPUVERSION（0x80 输出）等；之后设备曾报 OK。
+- 但重启后仍 **CM_PROB_FAILED_POST_START**，日志走完 QAI 0x30 (PAGINGPROCESSGPUVASIZE) 后停止（无 QueryChildRelations、
+  无 CreateAllocation）；屏幕黑（自研 KMD 无显示输出，预期）。怀疑：IOMMU caps 促使 dxgkrnl 建/挂域时撞上
+  之前见过的 OBJECT_IN_USE，或 WDDM3.0 还缺某个必需项。
+- 下一步候选：临时把 IOMMU caps 归零验证是否 IOMMU attach 导致 post-start 失败；给更多 DDI 加日志。
