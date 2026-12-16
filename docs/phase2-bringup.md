@@ -68,3 +68,12 @@
   - GMU RCG：读 `cmd=0x80000000, cfg=0x1`（ROOT_OFF=1，关）；写 ROOT_EN(bits1) 后 `cmd` 仍 `0x80000000` → 没起来。
   - `GPU_CC_AHB_CBCR(0x1078)` / `CRC_AHB(0x107C)` / `CX_SNOC_DVM(0x108C)` 写 enable 后读回仍 `0x0`；其它 GPUCC CBCR（CXO/CX_GMU/HUB_CX_INT/HUB_AON/SMMU_VOTE/CB）读回 `1`/`0x6221`（开启）。
 - 结论：RCG 假设暂未解决问题。SMMU 仍是 FFFFFFFF；`gpu_cc_ahb_clk` 读回 0 且写不进，疑似与 GPUCC 当前被 vendor QCDX 接管/状态机、或 CBCR 写需特定时序/条件有关。下一步：测试解绑原厂 GPU/Acpi 设备（或暂时禁用 vendor 的 GPU 驱动后）再读 SMMU，或进一步分析 qcsmmu/QCDX 对 SMMU/GPUCC 的控制。
+
+## 2026-12-16 13:1x：禁用原厂 GPU 设备后复测 + qcsmmu 反汇编启动
+
+- 禁用原厂 GPU 设备（`ACPI\VEN_QCOM&DEV_0636...`，CM_PROB_DISABLED）后触发 `ProbeGpu=3`：SMMU 仍 `0xFFFFFFFF`；随后已重新启用原厂设备（全部 OK）。
+- 禁用原厂驱动后 RCG 配置变为正常值：hub RCG `cmd=0x0, cfg=0x505`（src=GPLL0, div=5）、GMU RCG `cmd=0x0, cfg=0x602`（src=GPLL0_DIV, div=2）——RCG 使能且源正确，但 SMMU 仍读 FFFFFFFF，说明问题不在这些时钟。
+- 已准备好反汇编工具（/tmp/rev venv: capstone 5.0.7 + pefile），对 `qcsmmu8280.sys` 找到 `HaltSMMU failed` / `UnHaltSMMU failed` / `halt_ack failed` 字符串的代码引用：
+  - HaltSMMU 主流程在 VA `0x14001c080` 附近（调用 0x140013910/0x140013990/0x140012e30 等辅助函数）
+  - UnHaltSMMU 在 `0x140013164`
+  - 下一步：解析这些函数实际写的 SMMU/GPUCC 寄存器偏移或固件调用，判断 SMMU 是否被 halt/XPU 保护，以及能否由自研驱动接管。
