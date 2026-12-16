@@ -277,3 +277,26 @@
 ### 下一步
 - 弄清 `IoGetIommuInterface` 的域是否覆盖 GPU SMMU（SID5）：搜 qcsmmu 中 IoGetIommuInterface 调用点上下文；或查 ACPI IORT 里 GPU 的 InputMappingId。
 - 试 AttachDevice(domain, GPU 的 PDO, InputMappingIdBase=SID, MappingCount=1) + MapLogicalRange 实测（注意别动原厂 GPU 驱动的正常映射）。
+
+## 2026-12-16 21:5x：ACPI IORT 解析（GPU SID → SMMU 映射）
+
+- 测试机 `GetSystemFirmwareTable('ACPI','IORT')` → 6300 字节，23 nodes（OEM QCOMEDK2）。
+- IORT 头 36B + {node_count(4)@0x24=23, node_offset(4)@0x28=0x30, reserved}；node 头 16B：
+  `type(1) length(2) revision(1) identifier(4) mapping_count(4) mapping_offset(4)`；
+  ID mapping 每条 20B：`input_base, id_count, output_base, output_reference, flags`
+  （id_count 语义按 Linux iort.c：区间长度 = id_count+1，0 表示单个 ID）。
+- 节点类型（Linux actbl2.h）：0=ITS,1=Named component,2=PCI RC,3=SMMU(v1/v2),4=SMMUv3。
+- Named components：`\_SB.GPU0`(0x740, 66 mappings)、`\_SB.JPGE`、`\_SB.ARPC`(58)、`\_SB.IPA`、
+  `\_SB.USBA`、`\_SB.QDSS`、`\_SB.ADSP.ADCM`、`\_SB.SDC2`、`\_SB.UFS0`、`\_SB.URS0/1`、`\_SB.GPU0.AVS0`(36)。
+- SMMU 节点：
+  - `0x4fc`：base **0x03DA0000**，span 0x20000，model=3 (MMU-500) —— GPU SMMU
+  - `0x30`：base **0x15000000**，span 0x100000，model=3 (MMU-500) —— Apps SMMU
+- GPU0 的 66 条 ID 映射：前 20 条 → `0x4fc`（GPU SMMU），其余 46 条 → `0x30`（Apps SMMU）。
+  例子（input → output_base，id_count=0 即单 ID）：
+  - `0x3030000→0x0`、`0x3030004→0x1`、`0x3030008→0x4`、`0x303000c→0x5`、`0x3030005→0x401`、
+    `0x3030001→0x400`、`0x3030002→0x800`、`0x3030003→0xc00`、`0x30a0000→0x2`、`0x30a0001→0x402` …
+  - output_base 呈 0x400 步进（低 2 位/高位像是 SMMU 内部 stream 选择编码）。
+  - 备注：摘要里说的 "GMU SID5" 可能对应 `0x303000c→out 0x5` 这一条（仍需确认）。
+- qcsmmu 里的 `IoGetIommuInterface` 用法只是自检：`CreateDomain(FALSE,&d)` 后立即 `DeleteDomain(d)`，不参与实际映射。
+- 待验证：OS IOMMU 接口（IoGetIommuInterface）的域是否覆盖 GPU SMMU —— 要 `AttachDevice(domain, PDO, InputMappingIdBase, MappingCount)` 实测；
+  AttachDevice 需要目标设备的 PDO（GPU 的 ACPI PDO），我们目前只有 ROOT 测试设备的 PDO。
