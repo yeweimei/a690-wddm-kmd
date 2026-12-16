@@ -163,3 +163,16 @@
   - `0x22a000` → FUN_140085500、`0x22a004` → （guard 表调用）、`0x22a008` → FUN_140085890
 - QCDX `FUN_1400e8ef0` 里那个 `IOCTL 0x4000 + 0x48 字节回调表` 的目标其实不是 SMMU：它的描述符表（`0x140223af0`）两项分别是 GUID `{0d4a3f63-...}` → `\Device\paneldriver` 和 `{ced8991e-...}` → `\Device\bridgedriver`（显示面板/桥设备）。所以 0x4000 是显示相关接口注册，不适用于 SMMU。
 - 仍需定位：`VedInitSMMUInterface` 里 `RegisterInterfaceCb`/`ActivateInterfaceCb` 函数指针（adapter+0x7ab0 / +0x7ac8 / +0x7af0）的来源——静态扫描只见 load，没有 store（可能是整体表拷贝或经别的结构指针写入）；也可能这套回调与 qciommu 的某条 IOCTL 无关，而是另一条接口获取路径。
+
+## 2026-12-16 18:1x：QCDX 接口回调表的来源线索
+
+- `FUN_1403809a0`（`VidLib__AddEngine`，vedEngineApi.c）里：
+  ```
+  FUN_140002260(puVar7 + 0x3a8, param_1, 0x210);          // memcpy 0x210 字节
+  FUN_140002260(local_2b0 + 0x79f0, auStack_268, 0x210);  // 拷到 adapter+0x79f0
+  ```
+  → adapter+0x79f0 处是一个 **0x210 字节的“接口 ops 块”**（从 engine 配置结构拷贝而来）。
+  由此：`+0x7ab0` = 块内偏移 0xC0（RegisterInterfaceCb）、`+0x7ac8` = 0xD8（ActivateInterfaceCb）、`+0x7af0` = 0x100、`+0x7af8` = 0x108。
+- `VedStartEngine`（FUN_14037c630）里的用法确认：`RegisterInterfaceCb(adapter->0x79f0, &GUID_PIL, 0, adapter, out)` → `ActivateInterfaceCb(handle, *out, 1, 5000)`，SMMU 那条是同一模式（GUID 换成 {36079AE4}）。
+- 待查：这个 0x210 块最初是从哪里填的（caller 的 engine 配置结构）→ 找出 `RegisterInterfaceCb` 的真实实现 → 才可能复用同一机制。
+- 另：QCDX 里 0x226014/0x22a000 的字节命中经检查只是 ARM64 指令编码巧合（非 IOCTL 常量引用）。
