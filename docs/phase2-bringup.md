@@ -36,3 +36,11 @@
 1. 移植 GMU 启动：`a660_gmu.bin` 解析（`gmu_fw.c`）→ GMU 寄存器上电/复位 → HFI（共享内存 + 消息）→ 启动 GMU → HFI 发 CORE_START/GX 上电。
 2. 之后 SQE（`a660_sqe.fw`）+ ZAP → CP ring → 最小 IB 提交 + fence。
 3. 注意与原厂 QCDX 的 GPUCC 状态冲突：目前 CX 上电是背着 vendor 驱动做的，后续 GMU/CP 阶段应先在测试机解绑/禁用原厂 ACPI GPU 设备再做，保留回滚。
+
+## 2026-12-16：GMU 启动首次真机测试（step 2，结果：测试机崩溃离线）
+
+- 代码：developer 子代理提交 `94a4a1e`（`a690_smmu.c/.h`、`a690_gmu.c/.h`，ProbeGpu=3 时在 `A690GpuPowerUp()` 后调用 `A690GmuStart()`）。CI run `49681693793` 编译成功。
+- 部署后设置 `ProbeGpu=3` 并重启 `ROOT\DISPLAY\0000`，随后 SSH/Tailscale 全部失联（`desktop-5sit3el offline`），未拿到驱动日志输出。推断：GMU/SMMU bring-up 触发蓝屏或硬挂起。
+- 教训：`ProbeGpu` 直接在 `StartDevice` 中执行一次性的硬件 bring-up；若 bring-up 崩溃，注册表里 `ProbeGpu=3` 在重启后仍然生效 → 每次启动都崩（boot loop），无法远程恢复。
+- 修复（已提交代码）：`ProbeGpu>=3` 改为 one-shot —— 读取到值后**先**将其写回 0（nonvolatile）再碰硬件，崩溃也不会在下次启动重入。
+- 待办：测试机恢复后需先确认崩溃点（BSOD 代码/dump/日志），再按 SMMU→GMU 分层打开子步骤逐步验证（建议先 SMMU-only 开关，再 GMU boot），而不是一次全开。

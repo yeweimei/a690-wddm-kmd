@@ -213,6 +213,16 @@ static VOID A690ProbeGpu(VOID)
             q, NULL, NULL)) || probe == 0) {
         return;
     }
+    if (probe >= 3) {
+        /* One-shot: consume the flag BEFORE touching hardware, so a crash or hang
+         * cannot re-trigger the bring-up on the next boot (no boot loop). */
+        ULONG zero = 0;
+        (VOID)RtlWriteRegistryValue(
+            RTL_REGISTRY_ABSOLUTE,
+            L"\\Registry\\Machine\\SYSTEM\\CurrentControlSet\\Services\\a690kmd\\Parameters",
+            L"ProbeGpu", REG_DWORD, &zero, sizeof(zero));
+        A690Log2("probe flag consumed", probe, 0);
+    }
     if (probe >= 2) {
         powerOk = A690GpuPowerUp();
         A690Log2("gpu powerup ok", powerOk ? 1 : 0, probe);
