@@ -155,3 +155,11 @@
   - 这个 0x48 字节输入缓冲是 **9 个函数指针**（QCDX 的回调表：local_a0/local_98/.../local_88 共 9 项），即向该设备注册 9 个 callback；
   - 说明 SMMU/其他“接口”是通过这套 **IOCTL（0x4000）+ 回调表注册/激活** 协议获取的，对应字符串里的 RegisterInterfaceCb/ActivateInterfaceCb/QueryInterfaceCb。
 - 下一步：反编译 qciommu 的 IOCTL 分发（Dmf_IoctlHandler；查 IOCTL 0x4000 的处理），还原 0x48 回调表的语义（哪些回调、参数、如何返回 SMMU 接口/域），再在 KMD 里照此实现。
+
+## 2026-12-16 18:xx：qciommu IOCTL 分发与 QCDX 0x4000 IOCTL 的归属
+
+- qciommu 的 IOCTL 分发函数：`FUN_140085be0`（按 IoControlCode 比较）——支持的 IOCTL：
+  - `0x226010` → FUN_1400859a8、`0x226014` → FUN_140085630、`0x226018` → FUN_140085ab8
+  - `0x22a000` → FUN_140085500、`0x22a004` → （guard 表调用）、`0x22a008` → FUN_140085890
+- QCDX `FUN_1400e8ef0` 里那个 `IOCTL 0x4000 + 0x48 字节回调表` 的目标其实不是 SMMU：它的描述符表（`0x140223af0`）两项分别是 GUID `{0d4a3f63-...}` → `\Device\paneldriver` 和 `{ced8991e-...}` → `\Device\bridgedriver`（显示面板/桥设备）。所以 0x4000 是显示相关接口注册，不适用于 SMMU。
+- 仍需定位：`VedInitSMMUInterface` 里 `RegisterInterfaceCb`/`ActivateInterfaceCb` 函数指针（adapter+0x7ab0 / +0x7ac8 / +0x7af0）的来源——静态扫描只见 load，没有 store（可能是整体表拷贝或经别的结构指针写入）；也可能这套回调与 qciommu 的某条 IOCTL 无关，而是另一条接口获取路径。
