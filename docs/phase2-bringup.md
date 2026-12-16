@@ -44,3 +44,18 @@
 - 教训：`ProbeGpu` 直接在 `StartDevice` 中执行一次性的硬件 bring-up；若 bring-up 崩溃，注册表里 `ProbeGpu=3` 在重启后仍然生效 → 每次启动都崩（boot loop），无法远程恢复。
 - 修复（已提交代码）：`ProbeGpu>=3` 改为 one-shot —— 读取到值后**先**将其写回 0（nonvolatile）再碰硬件，崩溃也不会在下次启动重入。
 - 待办：测试机恢复后需先确认崩溃点（BSOD 代码/dump/日志），再按 SMMU→GMU 分层打开子步骤逐步验证（建议先 SMMU-only 开关，再 GMU boot），而不是一次全开。
+
+## 2026-12-16 后半：分阶段实测 ProbeGpu=3（SMMU 阶段）与时钟修复
+
+- 之前"机器崩溃"实为 **Modern Standby 睡眠**（System 日志：exiting Modern Standby / input keyboard；无 BugCheck、无 minidump，LastBoot 仍是前一天）。SSH 部署脚本在睡眠中中断，新驱动未安装。后续所有部署/测试脚本先用 `SetThreadExecutionState(ES_CONTINUOUS|ES_SYSTEM_REQUIRED)` 保持唤醒。
+- 分阶段开关上线：`ProbeGpu=3` SMMU-only、`4` +GMU boot、`5+` full HFI；且 `>=3` 时先 one-shot 消费标志再碰硬件。实测 `ProbeGpu=3` 正常返回、无崩溃、PnP OK。
+- 时钟修复（commit `4e405c0` 起）：
+  - GCC GPU GPLL0 源分支（GCC+0x52000，bit15/16）：bit15 原先为 0，开启后写入 `0xE1957F`。
+  - 关键：`A690BranchOn` 原先把 CBCR bit31（CLK_OFF 状态位）也写 0，导致时钟实际没启；改成只置 enable bit0（同 Linux `clk_enable_regmap`）后，GCC `memnoc`/`snoc` CLK_OFF 清零。
+  - GPUCC 日志显示 `ahb/cxo/crmu/cb/hub_int/hub_aon/cx_snoc/smmu_vote` 中多数读回 bit0=1，但 `ahb(0x1078)/crc_ahb(0x107c)/cx_snoc_dvm(0x108c)` 读回 0x0（仍未完全确认）。
+- GPU 寄存器已可正常访问：`VBIF_VERSION=0x00020001`；GPU 有负载时 `RBBM_STATUS=0x5C00BD00`（此前读 0 是 GPU idle 时 busy 位为 0，不代表不可访问）。
+- **当前阻塞**：GPU SMMU（`0x03DA0000`，独立 PnP 设备 `ACPI\VEN_QCOM&DEV_0609&SUBSYS_QRD08280&REV_0001`，驱动 `qcsmmu8280.sys`）所有寄存器始终读回 `0xFFFFFFFF`：
+  - CX GDSC 已上电（gds_hw_ctrl bit31=1）、GCC/GPUCC 相关时钟 CLK_OFF 已清；
+  - 让 GPU 保持忙（vulkaninfo 循环）时仍为 FFFFFFFF；重启 SMMU 设备（提示需重启）后仍如此。
+  - qcsmmu 驱动字符串含 `HaltSMMU` / `UnHaltSMMU` / `smmu halt ack`，推测它把 SMMU 置于 halt/低功耗态或需要其自己的电源/halt 序列才能访问。
+- 下一步：研究 qcsmmu 的 halt/电源序列（反汇编或对照下游 Linux qcom SMMU 的 halt 寄存器），或者让自研驱动接管 SMMU 设备本身；再回到 GMU 启动。
