@@ -931,7 +931,7 @@ static VOID A690IommuExProbe(VOID)
             st = ((A690_PFN_DELETE_DEVICE)((PULONG64)buf)[23])(dmaDev);
             A690Log2("iommuifex delete dev", (ULONG_PTR)st, 0);
         }
-        st = ((A690_PFN_DOMAIN_DELETE)((PULONG64)buf)[3])(dom);
+        st = ((A690_PFN_IOMMU_DELETEDOMAIN)((PULONG64)buf)[3])(dom);
         A690Log2("iommuifex delete dom", (ULONG_PTR)st, 0);
     }
     ObDereferenceObject(pdo);
