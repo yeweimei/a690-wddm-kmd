@@ -1279,7 +1279,6 @@ static NTSTATUS APIENTRY A690QueryAdapterInfo(HANDLE hAdapter,
         caps.SchedulingCaps.CancelCommandAware = 1;
         caps.MemoryManagementCaps.VirtualAddressingSupported = 1;
         caps.MemoryManagementCaps.GpuMmuSupported = 1;
-        caps.MemoryManagementCaps.IoMmuSecureModeSupported = 1;
         caps.MemoryManagementCaps.PagingNode = 0;
         caps.GpuEngineTopology.NbAsymetricProcessingNodes = A690_NODE_COUNT;
         caps.WDDMVersion = DXGKDDI_WDDMv3_0;
@@ -1465,8 +1464,7 @@ static NTSTATUS APIENTRY A690QueryAdapterInfo(HANDLE hAdapter,
         if (q->OutputDataSize < sizeof(c))
             return STATUS_BUFFER_TOO_SMALL;
         RtlZeroMemory(&c, sizeof(c));
-        c.IommuIsolationSupported = 1;
-        c.DmaRemappingSupported = 1;
+        /* diagnostic: report no IOMMU caps to see if adapter start passes */
         RtlCopyMemory(q->pOutputData, &c, sizeof(c));
         A690Log2("QAI iommucaps", (ULONG_PTR)c.Value, 0);
         return STATUS_SUCCESS;
