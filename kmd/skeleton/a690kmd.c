@@ -64,6 +64,8 @@ static VOID A690Log2(const char *tag, ULONG_PTR v1, ULONG_PTR v2)
 #define GPU_CC_CX_GDS_HW_CTRL    0x1540u
 #define GPU_CC_HUB_AON_CBCR      0x1178u
 #define GPU_CC_HUB_CX_INT_CBCR   0x1204u
+#define GPU_CC_GMU_RCG_CMD       0x1120u
+#define GPU_CC_HUB_RCG_CMD       0x117cu
 #define GPU_CC_CX_SNOC_DVM_CBCR  0x108cu
 #define GPU_CC_CRC_AHB_CBCR      0x107cu
 #define GPU_CC_CB_CBCR           0x1170u
@@ -104,6 +106,32 @@ static BOOLEAN A690BranchOn(volatile UCHAR *base, ULONG off)
         KeStallExecutionProcessor(10);
     }
     return FALSE;
+}
+
+/* Enable a QCOM shared RCG (clk_rcg2_shared_enable in Linux clk-rcg2.c):
+ * ROOT_EN (CMD bit1) -> wait ROOT_OFF clear -> CMD_UPDATE (bit0) -> clear ROOT_EN. */
+static VOID A690RcgEnable(volatile UCHAR *base, ULONG cmdOff)
+{
+    ULONG cmd, i;
+
+    cmd = A690Rr(base, cmdOff);
+    A690Log2("rcg cmd/cfg before", cmd, A690Rr(base, cmdOff + 4u));
+    A690Rw(base, cmdOff, cmd | (1u << 1));
+    for (i = 0; i < 200; i++) {
+        cmd = A690Rr(base, cmdOff);
+        if ((cmd & 0x80000000u) == 0)
+            break;
+        KeStallExecutionProcessor(1);
+    }
+    A690Rw(base, cmdOff, cmd | 1u);
+    for (i = 0; i < 500; i++) {
+        cmd = A690Rr(base, cmdOff);
+        if ((cmd & 1u) == 0)
+            break;
+        KeStallExecutionProcessor(1);
+    }
+    A690Rw(base, cmdOff, A690Rr(base, cmdOff) & ~(1u << 1));
+    A690Log2("rcg cmd/cfg after", A690Rr(base, cmdOff), A690Rr(base, cmdOff + 4u));
 }
 
 /* SC8280XP GPU CX power/clock sequence: Linux gpucc-sc8280xp.c + qcom clk gdsc.c. */
@@ -179,6 +207,11 @@ static BOOLEAN A690GpuPowerUp(void)
         goto out;
     }
     A690Rw(gpucc, GPU_CC_CX_GDSCR, A690Rr(gpucc, GPU_CC_CX_GDSCR) | A690_GDSC_RETAIN_FF);
+
+    /* 2b. GPUCC shared RCGs: their child branches (AHB/HUB/GMU) only enable if
+     * the RCG source is running (clk_rcg2_shared_enable). */
+    A690RcgEnable(gpucc, GPU_CC_HUB_RCG_CMD);
+    A690RcgEnable(gpucc, GPU_CC_GMU_RCG_CMD);
 
     /* 3. GPUCC CX clocks: CXO, AHB, CX_GMU, HUB AON, SMMU vote. */
     A690Log2("cxo_cbcr/hub_aon", A690Rr(gpucc, GPU_CC_CXO_CBCR),
