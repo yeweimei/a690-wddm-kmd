@@ -794,6 +794,29 @@ static VOID A690IommuAttachProbe(VOID)
                     A690Log2("iommuatt detach id/st", ids[i], (ULONG_PTR)st);
                 }
             }
+            {
+                typedef NTSTATUS (NTAPI *A690_PFN_IOMMU_QUERY)(PDEVICE_OBJECT, PVOID, ULONG, PULONG);
+                A690_PFN_IOMMU_QUERY fQuery = (A690_PFN_IOMMU_QUERY)((PULONG64)iface)[7];
+                ULONG qids[64];
+                ULONG rlen = 0;
+                if (fQuery) {
+                    RtlZeroMemory(qids, sizeof(qids));
+                    st = fQuery(pdo, qids, sizeof(qids), &rlen);
+                    A690Log2("iommuatt query st/rlen", (ULONG_PTR)st, rlen);
+                    if (NT_SUCCESS(st)) {
+                        UINT m, n = rlen / sizeof(ULONG);
+                        if (n > 8) n = 8;
+                        for (m = 0; m < n; m++)
+                            A690Log2("iommuatt qid", m, qids[m]);
+                        for (m = 0; m < n; m++) {
+                            st = ((A690_PFN_IOMMU_ATTACH)((PULONG64)iface)[3])(dom, pdo, qids[m], 1);
+                            A690Log2("iommuatt attach2 id/st", qids[m], (ULONG_PTR)st);
+                            if (NT_SUCCESS(st))
+                                ((A690_PFN_IOMMU_DETACH)((PULONG64)iface)[4])(dom, pdo, qids[m]);
+                        }
+                    }
+                }
+            }
             ObDereferenceObject(pdo);
         }
         ObDereferenceObject(file);
