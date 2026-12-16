@@ -495,12 +495,19 @@ static VOID A690SosiProbe(VOID)
             p = (PUCHAR)MmMapIoSpaceEx(pa, 0xb8, PAGE_READWRITE | PAGE_NOCACHE);
             A690Log2("sosi map", (ULONG_PTR)p, 0);
             if (p) {
-                PUINT32 u = (PUINT32)p;
+                volatile PUINT32 u = (volatile PUINT32)p;
                 char nm[33];
                 for (j = 0; j < 46; j++)
                     A690Log2("sosi dw", j, u[j]);
                 RtlZeroMemory(nm, sizeof(nm));
-                RtlCopyMemory(nm, p + 0x7c, 32);
+                /* Read the name in 4-byte aligned chunks: this is device memory
+                 * (MmMapIoSpaceEx) where a 16-byte vector load at a non-16-aligned
+                 * offset raises STATUS_DATATYPE_MISALIGNMENT on ARM64 (bugcheck 0x7E,
+                 * faulting insn was `ldur q17, [p, #0x7c]` from an inlined memcpy). */
+                for (j = 0; j < 8; j++) {
+                    ULONG dw = u[0x1f + j];
+                    RtlCopyMemory(nm + j * 4, &dw, 4);
+                }
                 A690LogText("sosi name: ");
                 A690LogText(nm);
                 A690LogText("\r\n");
