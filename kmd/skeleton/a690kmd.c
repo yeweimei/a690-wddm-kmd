@@ -853,6 +853,120 @@ static VOID A690MaybeIommuAttachProbe(VOID)
     A690IommuAttachProbe();
 }
 
+/* ---- IOMMU EX (V2) probe: CreateDevice(ACPI config) + Detach/AttachDeviceEx ---- */
+typedef struct _A690_IOMMU_DEV_CFG {
+    LIST_ENTRY NextConfiguration;
+    ULONG ConfigType; /* 1 = IommuDeviceCreationConfigTypeAcpi */
+    union {
+        struct { ULONG InputMappingBase; ULONG MappingsCount; } Acpi;
+        PVOID DeviceId;
+    };
+} A690_IOMMU_DEV_CFG;
+
+typedef NTSTATUS (NTAPI *A690_PFN_GET_IOMMU_IFACE_EX)(ULONG Version, ULONGLONG Flags, PVOID InterfaceOut);
+typedef NTSTATUS (NTAPI *A690_PFN_CREATEDOMAINEX)(ULONG DomainType, ULONGLONG Flags, PVOID AllocCfg,
+                                                  PVOID ReservedRegions, PVOID *DomainOut);
+typedef NTSTATUS (NTAPI *A690_PFN_ATTACH_EX)(PVOID Domain, PVOID DmaDevice);
+typedef NTSTATUS (NTAPI *A690_PFN_DETACH_EX)(PVOID DmaDevice);
+typedef NTSTATUS (NTAPI *A690_PFN_CREATE_DEVICE)(PDEVICE_OBJECT DeviceObject, PVOID DeviceConfig, PVOID *DmaDeviceOut);
+typedef NTSTATUS (NTAPI *A690_PFN_DELETE_DEVICE)(PVOID DmaDevice);
+
+static VOID A690IommuExProbe(VOID)
+{
+    UNICODE_STRING fn;
+    A690_PFN_GET_IOMMU_IFACE_EX pfn;
+    UCHAR buf[0x100];
+    NTSTATUS st;
+    PVOID dom = NULL, dmaDev = NULL;
+    PFILE_OBJECT file = NULL;
+    PDEVICE_OBJECT dev, pdo;
+
+    A690LogText("iommuifex probe start\r\n");
+    RtlInitUnicodeString(&fn, L"IoGetIommuInterfaceEx");
+    pfn = (A690_PFN_GET_IOMMU_IFACE_EX)MmGetSystemRoutineAddress(&fn);
+    A690Log2("iommuifex fn", (ULONG_PTR)pfn, 0);
+    if (!pfn)
+        return;
+    RtlZeroMemory(buf, sizeof(buf));
+    *(PULONG64)buf = 0xC0; /* Size = DMA_IOMMU_INTERFACE_EX_V2_SIZE */
+    st = pfn(2u, 0, buf);
+    A690Log2("iommuifex status/ver", (ULONG_PTR)st, (ULONG_PTR)*(PULONG)(buf + 8));
+    if (!NT_SUCCESS(st))
+        return;
+
+    dev = A690FindGpuPdo(&file);
+    A690Log2("iommuifex gpu dev", (ULONG_PTR)dev, (ULONG_PTR)file);
+    if (!dev)
+        return;
+    pdo = IoGetDeviceAttachmentBaseRef(dev);
+    A690Log2("iommuifex gpu pdo", (ULONG_PTR)pdo, 0);
+    if (!pdo)
+        return;
+
+    st = ((A690_PFN_CREATEDOMAINEX)((PULONG64)buf)[2])(0u, 0, NULL, NULL, &dom);
+    A690Log2("iommuifex createdomain", (ULONG_PTR)st, (ULONG_PTR)dom);
+    if (NT_SUCCESS(st) && dom) {
+        A690_IOMMU_DEV_CFG cfg;
+        RtlZeroMemory(&cfg, sizeof(cfg));
+        cfg.ConfigType = 1u; /* IommuDeviceCreationConfigTypeAcpi */
+        cfg.Acpi.InputMappingBase = 0x303000cu;
+        cfg.Acpi.MappingsCount = 1u;
+        st = ((A690_PFN_CREATE_DEVICE)((PULONG64)buf)[22])(pdo, &cfg, &dmaDev);
+        A690Log2("iommuifex createdev", (ULONG_PTR)st, (ULONG_PTR)dmaDev);
+        if (NT_SUCCESS(st) && dmaDev) {
+            st = ((A690_PFN_ATTACH_EX)((PULONG64)buf)[4])(dom, dmaDev);
+            A690Log2("iommuifex attach", (ULONG_PTR)st, 0);
+            if (!NT_SUCCESS(st)) {
+                st = ((A690_PFN_DETACH_EX)((PULONG64)buf)[5])(dmaDev);
+                A690Log2("iommuifex detach", (ULONG_PTR)st, 0);
+                if (NT_SUCCESS(st)) {
+                    st = ((A690_PFN_ATTACH_EX)((PULONG64)buf)[4])(dom, dmaDev);
+                    A690Log2("iommuifex attach2", (ULONG_PTR)st, 0);
+                    if (NT_SUCCESS(st)) {
+                        st = ((A690_PFN_DETACH_EX)((PULONG64)buf)[5])(dmaDev);
+                        A690Log2("iommuifex detach2", (ULONG_PTR)st, 0);
+                    }
+                }
+            }
+            st = ((A690_PFN_DELETE_DEVICE)((PULONG64)buf)[23])(dmaDev);
+            A690Log2("iommuifex delete dev", (ULONG_PTR)st, 0);
+        }
+        st = ((A690_PFN_DOMAIN_DELETE)((PULONG64)buf)[3])(dom);
+        A690Log2("iommuifex delete dom", (ULONG_PTR)st, 0);
+    }
+    ObDereferenceObject(pdo);
+    ObDereferenceObject(file);
+    A690LogText("iommuifex probe done\r\n");
+}
+
+/* Separate one-shot registry switch: Services\a690kmd\Parameters\IommuExProbe=1 */
+static VOID A690MaybeIommuExProbe(VOID)
+{
+    RTL_QUERY_REGISTRY_TABLE q[2];
+    ULONG v = 0;
+
+    RtlZeroMemory(q, sizeof(q));
+    q[0].Flags = RTL_QUERY_REGISTRY_DIRECT | RTL_QUERY_REGISTRY_TYPECHECK;
+    q[0].Name = L"IommuExProbe";
+    q[0].EntryContext = &v;
+    q[0].DefaultType = (REG_DWORD << RTL_QUERY_REGISTRY_TYPECHECK_SHIFT) | REG_NONE;
+    if (!NT_SUCCESS(RtlQueryRegistryValues(
+            RTL_REGISTRY_ABSOLUTE,
+            L"\\Registry\\Machine\\SYSTEM\\CurrentControlSet\\Services\\a690kmd\\Parameters",
+            q, NULL, NULL)) || v != 1) {
+        return;
+    }
+    {
+        ULONG zero = 0;
+        (VOID)RtlWriteRegistryValue(
+            RTL_REGISTRY_ABSOLUTE,
+            L"\\Registry\\Machine\\SYSTEM\\CurrentControlSet\\Services\\a690kmd\\Parameters",
+            L"IommuExProbe", REG_DWORD, &zero, sizeof(zero));
+    }
+    A690Log2("iommuifex flag consumed", v, 0);
+    A690IommuExProbe();
+}
+
 /* Separate one-shot registry switch: Services\a690kmd\Parameters\SosiProbe=1 */
 static VOID A690MaybeSosiProbe(VOID)
 {
@@ -978,6 +1092,7 @@ static NTSTATUS APIENTRY A690StartDevice(PVOID ctx, PDXGK_START_INFO start,
     A690MaybeIoctlProbe();
     A690MaybeIommuProbe();
     A690MaybeIommuAttachProbe();
+    A690MaybeIommuExProbe();
     A690Log2("StartDevice done", a->StartInfo.AdapterLuid.LowPart, 0);
     DbgPrint("A690KMD: WDDM adapter started (LUID=%08x:%08x)\n",
              start->AdapterLuid.HighPart, start->AdapterLuid.LowPart);
