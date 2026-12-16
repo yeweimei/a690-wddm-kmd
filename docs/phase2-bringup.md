@@ -176,3 +176,9 @@
 - `VedStartEngine`（FUN_14037c630）里的用法确认：`RegisterInterfaceCb(adapter->0x79f0, &GUID_PIL, 0, adapter, out)` → `ActivateInterfaceCb(handle, *out, 1, 5000)`，SMMU 那条是同一模式（GUID 换成 {36079AE4}）。
 - 待查：这个 0x210 块最初是从哪里填的（caller 的 engine 配置结构）→ 找出 `RegisterInterfaceCb` 的真实实现 → 才可能复用同一机制。
 - 另：QCDX 里 0x226014/0x22a000 的字节命中经检查只是 ARM64 指令编码巧合（非 IOCTL 常量引用）。
+
+## 2026-12-16 18:1x：ops 块是谁填的
+
+- `FUN_140331e70`（引擎初始化）在栈上构造一个配置结构：`FUN_1403013c0(local_388)` 初始化，然后填 `local_a8[0..3] = {FUN_140347730, FUN_140371be0, FUN_140373ea0, FUN_1403809a0}`、`local_88=FUN_14034acc0`、`local_80=FUN_140376700`、`local_78=FUN_1403814c0`、`local_70=FUN_140381e20`，再按引擎类型从 `local_a8[engine]` 取函数调用（`local_a8[3]=FUN_1403809a0=VidLib__AddEngine`）。
+- 说明 `VidLib__AddEngine` 的 `param_1` 就是这个由 QCDX 自己填的配置结构（含这些函数指针）——所以 `adapter+0x79f0` 的 ops 块（0x210 字节）里的 `RegisterInterfaceCb/ActivateInterfaceCb` 指针，很可能就是这几个 `FUN_140…` 之一，即 **QCDX 自己的函数**。
+- 下一步：确定 ops 块 +0xC0 / +0xD8 具体对应哪个 `FUN_140…`，反编译它看内部怎么拿到 SMMU 接口（可能是 QCDX 内部再去调 Io* API 或某驱动）。
