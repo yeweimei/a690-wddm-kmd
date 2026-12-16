@@ -321,3 +321,21 @@
 - 结论/待解：GPU 设备已被 OS 的默认 DMA/IOMMU 域占着（或其它 owner）。要抢过来要么拿到并 detach 原域
   （DetachDevice 需要原 domain handle，未知）；要么走 WDDM 官方 GPU isolation 路线（IOMMUFlags + 绑定真实 GPU 设备）；
   要么退回 ELISH 式直接写 SMMU。
+
+## 2026-12-16 22:3x–22:4x：IOMMU EX (V2) 接口路径实测
+
+- 日志助手加了 `ZwFlushBuffersFile`，崩溃后日志可保留；IommuExProbe 改为 stage 参数
+  （`IommuExProbe=N`：1=只调 IoGetIommuInterfaceEx 并打印指针，2=+CreateDomainEx，3=+CreateDevice，4=+Detach/AttachEx）。
+- `IoGetIommuInterfaceEx(Version=2, Flags=0, buf) → STATUS_SUCCESS`，`Version=2`，`Size=0xC0`（V2）。
+  `DMA_IOMMU_INTERFACE_EX` 的 union 从 +0x10 开始：q[2]=CreateDomainEx、q[3]=DeleteDomain、q[4]=AttachDeviceEx、
+  q[5]=DetachDeviceEx、q[22]=CreateDevice、q[23]=DeleteDevice。
+- `CreateDomainEx(DomainType=0 Translate, 0, NULL, NULL, &dom) → SUCCESS`；DeleteDomain OK。
+- `CreateDevice(PDO, &cfg, &dmaDev)` 两次：
+  1. `cfg.NextConfiguration` 全零（Flink=NULL）→ **BugCheck 0x0A**（arg1=0x10 访问地址、arg2=0xF、arg4=0xfffff803566e95f4，
+     在 IOMMU 接口代码区）；日志在 `iommuifex gpu pdo` 后中断（createdev 那行没有）→ 崩在 CreateDevice 内部。
+     推测：framework 把 Flink(NULL) 当链表下一个节点，读 next->ConfigType（偏移 0x10）→ fault at 0x10。
+  2. 改成 `InitializeListHead(&cfg.NextConfiguration)`（自环）→ 不再崩溃，返回 **`0xC0350019` ERROR_HV_OBJECT_IN_USE**。
+- `DmaRemappingCompatible`：qcsmmu / qciommu / a690kmd 的服务键都没有设（qcdx 的服务名不是 qcdxkm8280，没找到键）。
+- 结论：V1 AttachDevice 与 V2 CreateDevice 都因 **OBJECT_IN_USE** 失败 —— GPU 设备已被现有 IOMMU 机制占用/挂着
+  （默认 DMA 域或别的 owner），我们拿不到它的 `IOMMU_DMA_DEVICE` token 就无法 DetachDeviceEx。
+- 附带：`QueryInputMappings` 在此 OS 版本返回 STATUS_NOT_IMPLEMENTED。
