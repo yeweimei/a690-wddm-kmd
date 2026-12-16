@@ -300,3 +300,24 @@
 - qcsmmu 里的 `IoGetIommuInterface` 用法只是自检：`CreateDomain(FALSE,&d)` 后立即 `DeleteDomain(d)`，不参与实际映射。
 - 待验证：OS IOMMU 接口（IoGetIommuInterface）的域是否覆盖 GPU SMMU —— 要 `AttachDevice(domain, PDO, InputMappingIdBase, MappingCount)` 实测；
   AttachDevice 需要目标设备的 PDO（GPU 的 ACPI PDO），我们目前只有 ROOT 测试设备的 PDO。
+
+## 2026-12-16 22:1x：B 路线实测 —— IoGetIommuInterface + GPU PDO AttachDevice
+
+- GPU 设备（ACPI\VEN_QCOM&DEV_0636&SUBSYS_QRD08280&REV_1823\0）在注册表 DeviceClasses 下登记了 9 个设备接口：
+  064092b3-…、1024e4c9-…、1ca05180-…、**5b45201d-f2f2-4f3b-85bb-30ff1f953599**、7cffb67c-…、937ee9b6-…、
+  a13a7a93-…、adfd9567-…、dbe4373d-…。
+- `IoGetDeviceInterfaces({5b45201d-...})` → link `\??\ACPI#VEN_QCOM&DEV_0636&SUBSYS_QRD08280&REV_1823#0#{5b45201d-...}`
+  → `IoGetDeviceObjectPointer` 成功 → `IoGetDeviceAttachmentBaseRef` 拿到 PDO（!= dev）。
+- `CreateDomain(TRUE, &dom)` 成功。
+- `AttachDevice(dom, pdo, InputMappingIdBase, 1)` 结果：
+  - `0x303000C`（IORT input→out 5，GMU）→ **`0xC0350019` ERROR_HV_OBJECT_IN_USE**
+  - `0x3030000`（IORT input→out 0）→ **`0xC0350019`**
+  - `0`、`5` → **`0xC0350010`**（winerror.h 里该位置是空号，推断=无效 input mapping id）
+  → IORT 的 input ID 是被识别的；但 GPU 设备**已挂在某个域上**，不能再 attach。
+- `QueryInputMappings`（iface[7]）→ `0xC0000002` STATUS_NOT_IMPLEMENTED（该 OS 版本未实现）。
+- 注：`\Device` 目录枚举 + IoGetDeviceProperty(HardwareID) 不可靠（249 个只 15 个成功、无 ACPI 设备）；
+  改用设备接口 GUID 是可靠办法。
+- 注册表：`HQ\...\Control\GraphicsDrivers` 无 IOMMUFlags（默认没有强制 GPU isolation）；有 `Control\DmaSecurity` 键。
+- 结论/待解：GPU 设备已被 OS 的默认 DMA/IOMMU 域占着（或其它 owner）。要抢过来要么拿到并 detach 原域
+  （DetachDevice 需要原 domain handle，未知）；要么走 WDDM 官方 GPU isolation 路线（IOMMUFlags + 绑定真实 GPU 设备）；
+  要么退回 ELISH 式直接写 SMMU。
