@@ -646,8 +646,30 @@ static VOID A690IommuIfaceProbe(VOID)
     st = pfn(1u, iface);
     A690Log2("iommuif status/ver", (ULONG_PTR)st, (ULONG_PTR)*(PULONG)iface);
     if (NT_SUCCESS(st)) {
+        typedef NTSTATUS (NTAPI *A690_PFN_DOMAIN_CREATE)(BOOLEAN OsManaged, PVOID *DomainOut);
+        typedef NTSTATUS (NTAPI *A690_PFN_DOMAIN_DELETE)(PVOID Domain);
+        A690_PFN_DOMAIN_CREATE fCreate = (A690_PFN_DOMAIN_CREATE)((PULONG64)iface)[1];
+        A690_PFN_DOMAIN_DELETE fDelete = (A690_PFN_DOMAIN_DELETE)((PULONG64)iface)[2];
+        PVOID dom = NULL;
+        NTSTATUS st2;
+
         for (i = 0; i < 16; i++)
             A690Log2("iommuif raw", i, ((PULONG64)iface)[i]);
+        if (fCreate) {
+            st2 = fCreate(TRUE, &dom);
+            A690Log2("iommuif createdomain TRUE", (ULONG_PTR)st2, (ULONG_PTR)dom);
+            if (NT_SUCCESS(st2) && dom && fDelete) {
+                st2 = fDelete(dom);
+                A690Log2("iommuif deletedomain", (ULONG_PTR)st2, 0);
+            }
+            dom = NULL;
+            st2 = fCreate(FALSE, &dom);
+            A690Log2("iommuif createdomain FALSE", (ULONG_PTR)st2, (ULONG_PTR)dom);
+            if (NT_SUCCESS(st2) && dom && fDelete) {
+                st2 = fDelete(dom);
+                A690Log2("iommuif deletedomain2", (ULONG_PTR)st2, 0);
+            }
+        }
     }
     A690LogText("iommuif probe done\r\n");
 }
