@@ -142,3 +142,16 @@
 1. 在自研 KMD 里实现：`IoGetDeviceInterfaces(&GUID_SMMU_IF, NULL, 0, &list)` → 取 symbolic link → `IoGetDeviceObjectPointer` → 发 `IRP_MN_QUERY_INTERFACE`（InterfaceType=同 GUID）→ 拿到 qciommu 的接口结构；
 2. 先只读出并记录接口函数表里的指针/版本/大小，再逐步调用它做 GMU 的 SMMU 映射。
 3. 另一个方向：直接打开 `ACPI\QCOM068F\0` 设备对象（无 MMIO，纯接口），避免触碰 qcsmmu 的 SMMU 寄存器。
+
+## 2026-12-16 17:5x：KMD 探针实测 SMMU 设备接口 + QCDX 的 IOCTL 机制
+
+- 新增 `SmmuIfProbe` 一次性开关（`A690SmmuIfProbe()`，commit e1c4151/d74f1f5）：`IoGetDeviceInterfaces({36079AE4-...})` → `IoGetDeviceObjectPointer` → `IRP_MN_QUERY_INTERFACE`（size 0x40..0x1000，version 1）。实测（MateBook，设备 PnP 仍 OK）：
+  - `IoGetDeviceInterfaces` 成功，返回 1 个 link：`\??\ACPI#QCOM068F#0#{36079ae4-78e8-452d-af50-0cff78b2f1ca}`；
+  - `IoGetDeviceObjectPointer` 成功；`IRP_MN_QUERY_INTERFACE` 对每个 size 都返回 `STATUS_SUCCESS`，但接口结构全为 0（Context / InterfaceReference / InterfaceDereference / 后续数据均为 0）。
+  - 结论：qciommu **不通过 PnP QUERY_INTERFACE 提供该接口**。
+- Ghidra 反编译 QCDX 的接口发现函数（`FUN_1400e8ef0`，调用者 `FUN_1400f2d98`）发现真实机制：
+  - 先 `IoGetDeviceInterfaces(GUID) → IoGetDeviceObjectPointer(link)` 打开设备对象；
+  - 然后 **`IoBuildDeviceIoControlRequest(0x4000, deviceObject, inputBuffer=0x48 字节, 0, 0, ...)`** 发 IOCTL；
+  - 这个 0x48 字节输入缓冲是 **9 个函数指针**（QCDX 的回调表：local_a0/local_98/.../local_88 共 9 项），即向该设备注册 9 个 callback；
+  - 说明 SMMU/其他“接口”是通过这套 **IOCTL（0x4000）+ 回调表注册/激活** 协议获取的，对应字符串里的 RegisterInterfaceCb/ActivateInterfaceCb/QueryInterfaceCb。
+- 下一步：反编译 qciommu 的 IOCTL 分发（Dmf_IoctlHandler；查 IOCTL 0x4000 的处理），还原 0x48 回调表的语义（哪些回调、参数、如何返回 SMMU 接口/域），再在 KMD 里照此实现。
