@@ -195,3 +195,14 @@
 
 ### 下一步
 - 查 `DAT_140228e18` 指向的全局表（以及 +0x538 的函数）、`FUN_140009c40`（PnP 通知回调），确定最终如何把“设备对象”变成可用的 SMMU interface 函数表。
+
+## 2026-12-16 18:3x：QCDX 接口激活后续（B300 后半段）与全局 ops 表来源
+
+- `FUN_14031b300` 后半段（拿到 DeviceObject 之后）：
+  - 构造 0x28 字节参数块（含 0x38、0x100000001、ctx+8 等）调用 `DAT_140228e18+0x538` 指向的函数 `(DAT_140228e48, ctx+8, params, &ctx+0x10)`；
+  - 之后循环调用 `DAT_140228e18+0x540` 函数 `(DAT_140228e48, ctx+0x10, &local_e0)`（最多 10 次，`KeDelayExecutionThread` 间隔），
+    `local_e0` 内放 symbolic link、access=0xC0000000、size 0x88、0x40 等；
+  - 成功后调用 ctx 中的回调（`ctx+0x12`）并 `KeSetEvent(ctx+0x16)`；失败则调 `DAT_140228e18+0x680` 清理。
+- `DAT_140228e18+0x538` 实际指向 `0x140229350`（`DAT_140229350` 低 32 位 + `DAT_140229354` 高位组成）。
+  这两个值由 `FUN_14008a680` 从一个运行时读到的 blob 填充：`FUN_14008a4f0()` → `FUN_1403d9818/FUN_1403d96f8`（疑似 ACPI/固件表读取）→ 在 buffer 中找 0x53 + 4 字节签名字（`DAT_14017aa20`）→ `MmMapIoSpaceEx` 映射物理地址 → 取 `puVar2[0x17]/[0x18]` 等。
+- 结论/待查：QCDX 的“接口激活”最后是调用由一张固件/ACPI blob 提供的函数表（0x140228e18 这一大片 BSS 全局由 blob 填充），继续追 blob 的来源（`FUN_1403d96f8` 是哪个 ACPI 方法/接口）。
