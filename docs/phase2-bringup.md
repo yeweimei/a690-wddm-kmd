@@ -89,3 +89,17 @@
 ## 后续策略候选
 1. 研究 qcsmmu 的对外接口（IoGetIommuInterface / KMDF device interface），用接口为 GMU 建立 SMMU 映射。
 2. 若接口不可行，评估在测试机上用自研 KMD 替换 qcsmmu 对 GPU SMMU 的管理（设备是关键设备，不能直接 disable，需要考虑由我们的驱动接管 QCOM0609\1 的 INF 绑定）。
+
+## 2026-12-16 15:xx：qcsmmu 接口线索
+
+- qcsmmu 的 INF（`qcsmmu8280.inf`）为每个实例写了一个 GUID 到注册表：
+  - `Services\qcsmmu\Parameters\0\Guid = {36079AE4-78E8-452D-AF50-0CFF78B2F1CA}`
+  - `Services\qcsmmu\Parameters\1\Guid = {9833C712-3292-4FFB-B0F4-2BD20E1F7F66}`
+- 其中 `{36079AE4-...}` 也出现在 QCDX 二进制（VA `0x1401f8350`）里；`{9833C712-...}` 只在 qcsmmu 里。
+- 两个二进制的 .rdata 都有一簇 GUID（候选接口表）：qcsmmu 在 `0x14005b060..0x14005b140` 一带，QCDX 在 `0x1401f8350` 一带。
+- 尚未确认的是：这些 GUID 中哪个是 QCDX 用来查询 qcsmmu 的 PnP 接口 GUID，以及接口函数表结构（create domain / map / attach 等）。需要继续逆向 QCDX 对该 GUID 的引用位置来定位接口调用。
+- 注意：QCDX 引用的是实例 0 的 GUID，说明它可能通过实例 0（Apps SMMU）对应的接口来访问，而不是实例 1（GPU SMMU）的 GUID——这一点需要结合 QCDX 代码确认。
+
+## 下一步
+1. 在 QCDX 里定位对 `{36079AE4-...}` 的引用，确认它是 PnP 接口查询（IRP_MN_QUERY_INTERFACE / IoGetDeviceInterfaces）的 GUID。
+2. 若是，则自研 KMD 可以用同一 GUID 向 qcsmmu 查询接口，拿到 SMMU 域/映射函数表，从而不裸写 SMMU 寄存器。
