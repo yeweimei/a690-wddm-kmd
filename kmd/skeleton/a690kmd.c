@@ -745,6 +745,7 @@ static PDEVICE_OBJECT A690FindGpuPdo(PFILE_OBJECT *OutFile)
     ULONG ctx = 0;
     PDEVICE_OBJECT found = NULL;
     ULONG scanned = 0;
+    ULONG propOk = 0;
 
     *OutFile = NULL;
     RtlInitUnicodeString(&dn, L"\\Device");
@@ -774,13 +775,22 @@ static PDEVICE_OBJECT A690FindGpuPdo(PFILE_OBJECT *OutFile)
                 ULONG rlen = 0;
                 scanned++;
                 hwid[0] = 0;
-                if (NT_SUCCESS(IoGetDeviceProperty(dev, DevicePropertyHardwareID,
-                                                   sizeof(hwid), hwid, &rlen)) &&
-                    A690WcsContains(hwid, L"DEV_0636")) {
-                    A690Log2("iommuatt gpu candidate", (ULONG_PTR)dev, (ULONG_PTR)file);
-                    found = dev;
-                    *OutFile = file;
-                    break;
+                {
+                    NTSTATUS st2 = IoGetDeviceProperty(dev, DevicePropertyHardwareID,
+                                                       sizeof(hwid), hwid, &rlen);
+                    if (NT_SUCCESS(st2)) {
+                        propOk++;
+                        if (propOk <= 3)
+                            A690LogWide("iommuatt hwid", hwid);
+                    }
+                    if (scanned <= 3 && dev->DriverObject && dev->DriverObject->DriverName.Buffer)
+                        A690LogWide("iommuatt drv", dev->DriverObject->DriverName.Buffer);
+                    if (NT_SUCCESS(st2) && A690WcsContains(hwid, L"DEV_0636")) {
+                        A690Log2("iommuatt gpu candidate", (ULONG_PTR)dev, (ULONG_PTR)file);
+                        found = dev;
+                        *OutFile = file;
+                        break;
+                    }
                 }
                 ObDereferenceObject(file);
             }
@@ -788,6 +798,7 @@ static PDEVICE_OBJECT A690FindGpuPdo(PFILE_OBJECT *OutFile)
     }
     ZwClose(h);
     A690Log2("iommuatt dir scanned", scanned, (ULONG_PTR)found);
+    A690Log2("iommuatt propok", propOk, 0);
     return found;
 }
 
