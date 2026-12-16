@@ -1397,6 +1397,20 @@ static NTSTATUS APIENTRY A690QueryAdapterInfo(HANDLE hAdapter,
         *(UINT *)q->pOutputData = 0;
         return STATUS_SUCCESS;
 
+    case DXGKQAITYPE_GPUVERSION: {
+        struct {
+            WCHAR Bios[32];
+            WCHAR Arch[32];
+        } v;
+        if (q->OutputDataSize < sizeof(v))
+            return STATUS_BUFFER_TOO_SMALL;
+        RtlZeroMemory(&v, sizeof(v));
+        RtlStringCbCopyW(v.Bios, sizeof(v.Bios), L"0000");
+        RtlStringCbCopyW(v.Arch, sizeof(v.Arch), L"A690");
+        RtlCopyMemory(q->pOutputData, &v, sizeof(v));
+        return STATUS_SUCCESS;
+    }
+
     case DXGKQAITYPE_WDDMDEVICECAPS: {
         DXGK_WDDMDEVICECAPS c;
         if (q->OutputDataSize < sizeof(c))
