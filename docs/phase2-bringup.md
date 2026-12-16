@@ -115,3 +115,14 @@
 - qcsmmu 端的反编译：读注册表 `Parameters\N\Guid` 把实例绑定到 GUID，并按 GUID 选寄存器初始化表；`9833C712-...`（Parameters\1）是 GPU SMMU 实例的标识 GUID。
 - 下一步：找到 `RegisterInterfaceCb`/`ActivateInterfaceCb` 的提供方（QCDX 从哪个平台接口/设备获得这些回调），以及 SMMU info 0x588 结构（函数表）的布局；之后自研 KMD 才能用同样方式获取 GPU SMMU 接口。
 - Ghidra 反编译还显示 qcsmmu 有 `VedSmmuV3.c` 对应的 SMMU 接口实现（VedInitSMMUInterface / SMMU info struct）。
+
+## 2026-12-16 17:4x：SMMU 接口 GUID 全表与接口注册机制追踪
+
+- QCDX 的 `VedInitSMMUInterface` 实际选择的 GUID（按芯片）：
+  - 本机 SC8280XP：`{36079AE4-78E8-452D-AF50-0CFF78B2F1CA}`
+  - 其它变体：`{665E0F8E-ADD3-49D1-91BC-5540C5F57FBA}`、`{C461B828-B8AD-4113-939A-8934272F9102}`
+  - 另一配套接口 GUID：`{B7DDB2A6-7C10-4129-81CC-4BC52B48ED95}`
+  - QCDX 另外的 GUID 表项：`{197A4A6E-0391-4322-96EA-C2760F881D3A}`、`{7995E9CE-EAF0-4A5C-A368-A42A41A8981C}`、`{D7BF1BA3-AD13-4F8E-AF98-0DCB3CA204CC}`、`{8B5EF5D1-C30D-44FF-84A5-EA71DCE78F13}`
+- 接口获取方式（QCDX 反编译）：调用 adapter 里的 `RegisterInterfaceCb` / `ActivateInterfaceCb` 指针函数（+0x7ab0 / +0x7ac8 / +0x7af0），拿到 0x588 字节 SMMU info 表；这些字段的赋值点还没定位（扫描 `ldr [x, #0x7ab0]` 多，未找到 store 点，可能是 memcpy/表拷贝）。
+- 查过 qcpil.sys / qcglink8280.sys / qcscm.sys / qcsubsys8280.sys 的字符串，没有 `RegisterInterfaceCb` 等名字 → 这套接口框架不在这几个驱动里，可能是 QCDX 内部封装或另有宿主驱动（继续找）。
+- 测试机上还有 `qciommu` 驱动（Qualcomm IOMMU）——可能是 SMMU/接口管理的另一个候选，下一步可查。
