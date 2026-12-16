@@ -77,3 +77,15 @@
   - HaltSMMU 主流程在 VA `0x14001c080` 附近（调用 0x140013910/0x140013990/0x140012e30 等辅助函数）
   - UnHaltSMMU 在 `0x140013164`
   - 下一步：解析这些函数实际写的 SMMU/GPUCC 寄存器偏移或固件调用，判断 SMMU 是否被 halt/XPU 保护，以及能否由自研驱动接管。
+
+## 2026-12-16 13:2x：GPU SMMU 访问问题的关键定性
+
+- 两个 `QCOM0609` 设备资源已核实：`\0` = Apps SMMU `0x15000000`（1MB），`\1` = GPU SMMU `0x03DA0000`（128KB）。qcsmmu 的 Halt/UnHalt 辅助函数访问 `base + 0x180*0x1000 + 0x5000/0x5008/0x5018/0x5020/0x5028`，更像 Apps SMMU 的 halt 寄存器（落在 1MB 窗口内），不一定适用于 GPU SMMU。
+- **尝试禁用 GPU SMMU 设备被系统拒绝：`Cannot disable critical system device`**（说明它属于 Windows DMA/IOMMU 关键路径，不能简单停掉接管）。
+- `qcsmmu8280.sys` 的导入/字符串包含：`PoFxStartDevicePowerManagement`、`PoFxReportDevicePoweredOn`、`PoFxCompleteDevicePowerNotRequired`、`IoGetIommuInterface`、`EnableTestInterface`、`\S2CB`、`\SCLCK`、`\DynamicCBAssignment`、`\MMU_ERRATA` 等。
+- 推断：GPU SMMU 由 qcsmmu 以 **PoFx 运行时电源管理 + IOMMU 接口**方式管理，空闲时设备处于低功耗，HLOS 直接读其 MMIO 得到 `0xFFFFFFFF` 是合理的；这与"GPU SMMU 的寄存器被我们读不到"的现象一致，且不是简单的 GPUCC/CX 时钟问题。
+- 结论：要让 GMU 通过 GPU SMMU 访问内存，**不能直接裸编程 SMMU 寄存器**，需要走 qcsmmu 提供的 IOMMU/映射接口（或先解决其 PoFx 供电状态）。下一步：逆向 qcsmmu 的接口（PnP/KMDF interface、IoGetIommuInterface 的 GUID/回调），确认自研 KMD 能否像 QCDX 一样请求 SMMU 域和映射。
+
+## 后续策略候选
+1. 研究 qcsmmu 的对外接口（IoGetIommuInterface / KMDF device interface），用接口为 GMU 建立 SMMU 映射。
+2. 若接口不可行，评估在测试机上用自研 KMD 替换 qcsmmu 对 GPU SMMU 的管理（设备是关键设备，不能直接 disable，需要考虑由我们的驱动接管 QCOM0609\1 的 INF 绑定）。
