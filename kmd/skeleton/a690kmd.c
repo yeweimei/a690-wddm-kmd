@@ -750,6 +750,58 @@ static PDEVICE_OBJECT A690FindGpuPdo(PFILE_OBJECT *OutFile)
     return found;
 }
 
+static VOID A690IommuAttachProbe(VOID)
+{
+    UNICODE_STRING fn;
+    A690_PFN_GET_IOMMU_IFACE pfn;
+    UCHAR iface[0x80];
+    NTSTATUS st;
+    PVOID dom = NULL;
+    PFILE_OBJECT file = NULL;
+    PDEVICE_OBJECT dev, pdo;
+    static const ULONG ids[] = { 0x303000cu, 0x3030000u, 0u, 5u };
+    UINT i;
+
+    A690LogText("iommuatt probe start\r\n");
+    RtlInitUnicodeString(&fn, L"IoGetIommuInterface");
+    pfn = (A690_PFN_GET_IOMMU_IFACE)MmGetSystemRoutineAddress(&fn);
+    if (!pfn) {
+        A690LogText("iommuatt no fn\r\n");
+        return;
+    }
+    RtlZeroMemory(iface, sizeof(iface));
+    st = pfn(1u, iface);
+    A690Log2("iommuatt iface st", (ULONG_PTR)st, 0);
+    if (!NT_SUCCESS(st))
+        return;
+
+    st = ((A690_PFN_IOMMU_CREATEDOMAIN)((PULONG64)iface)[1])(TRUE, &dom);
+    A690Log2("iommuatt createdomain", (ULONG_PTR)st, (ULONG_PTR)dom);
+    if (!NT_SUCCESS(st) || !dom)
+        return;
+
+    dev = A690FindGpuPdo(&file);
+    A690Log2("iommuatt gpu dev", (ULONG_PTR)dev, (ULONG_PTR)file);
+    if (dev) {
+        pdo = IoGetDeviceAttachmentBaseRef(dev);
+        A690Log2("iommuatt gpu pdo", (ULONG_PTR)pdo, (ULONG_PTR)(dev == pdo));
+        if (pdo) {
+            for (i = 0; i < RTL_NUMBER_OF(ids); i++) {
+                st = ((A690_PFN_IOMMU_ATTACH)((PULONG64)iface)[3])(dom, pdo, ids[i], 1);
+                A690Log2("iommuatt attach id/st", ids[i], (ULONG_PTR)st);
+                if (NT_SUCCESS(st)) {
+                    st = ((A690_PFN_IOMMU_DETACH)((PULONG64)iface)[4])(dom, pdo, ids[i]);
+                    A690Log2("iommuatt detach id/st", ids[i], (ULONG_PTR)st);
+                }
+            }
+            ObDereferenceObject(pdo);
+        }
+        ObDereferenceObject(file);
+    }
+    ((A690_PFN_IOMMU_DELETEDOMAIN)((PULONG64)iface)[2])(dom);
+    A690LogText("iommuatt probe done\r\n");
+}
+
 /* Separate one-shot registry switch: Services\a690kmd\Parameters\IommuAttachProbe=1 */
 static VOID A690MaybeIommuAttachProbe(VOID)
 {
