@@ -182,3 +182,16 @@
 - `FUN_140331e70`（引擎初始化）在栈上构造一个配置结构：`FUN_1403013c0(local_388)` 初始化，然后填 `local_a8[0..3] = {FUN_140347730, FUN_140371be0, FUN_140373ea0, FUN_1403809a0}`、`local_88=FUN_14034acc0`、`local_80=FUN_140376700`、`local_78=FUN_1403814c0`、`local_70=FUN_140381e20`，再按引擎类型从 `local_a8[engine]` 取函数调用（`local_a8[3]=FUN_1403809a0=VidLib__AddEngine`）。
 - 说明 `VidLib__AddEngine` 的 `param_1` 就是这个由 QCDX 自己填的配置结构（含这些函数指针）——所以 `adapter+0x79f0` 的 ops 块（0x210 字节）里的 `RegisterInterfaceCb/ActivateInterfaceCb` 指针，很可能就是这几个 `FUN_140…` 之一，即 **QCDX 自己的函数**。
 - 下一步：确定 ops 块 +0xC0 / +0xD8 具体对应哪个 `FUN_140…`，反编译它看内部怎么拿到 SMMU 接口（可能是 QCDX 内部再去调 Io* API 或某驱动）。
+
+## 2026-12-16 18:2x：QCDX 接口框架实现链
+
+- ops 块初始化 `FUN_1403013c0`（param_1=ops 块）：`+0xC0 = FUN_1402fe910`（RegisterInterfaceCb）、`+0xD8 = FUN_1402febd0`（ActivateInterfaceCb）。
+- `FUN_1402fe910`（RegisterInterfaceCb）: `FUN_140005820(handle, &ctx..., ...)` 取子上下文后调用 `FUN_14031a1a8(*(ctx+0x240), *(ctx+0x2a8), GUID, 0, callbackCtx, &out)`；后者 `ExAllocatePool2(0x90)` 分配一个 interface 上下文（存 GUID、driver handle、参数、KEVENT，返回给调用方作为 hInterface）。
+- `FUN_1402febd0`（ActivateInterfaceCb）→ `FUN_14031a718(hInterface, flag, timeoutMs, param4)`：
+  - 未激活时 `IoRegisterPlugPlayNotification(EventCategoryDeviceInterfaceChange=2, flags=1, GUID, DriverObject, callback=FUN_140009c40, context=hInterface, &hNotif)`，然后 `KeWaitForSingleObject` 等接口到达；
+  - 已激活时直接调用 `FUN_14031b300(hInterface, param4)`。
+- `FUN_14031b300`：`IoGetDeviceInterfaces(GUID)` → 解析 symbolic link → `IoGetDeviceObjectPointer(link, access=0xC0000000, &FileObject, &DeviceObject)`（存到 interface ctx +4/+6）；随后构造 0x28 参数块并调用全局函数表 `DAT_140228e18+0x538` 指向的函数 `(DAT_140228e48, *(ctx+8), params, &ctx+0x10)`——这是下一步要查的“真正接通接口”的调用。
+- 这条链路说明：`ActivateInterfaceCb` 后半段还通过某个全局 API 表来注册/激活设备接口（具体是什么表/什么函数待查）。
+
+### 下一步
+- 查 `DAT_140228e18` 指向的全局表（以及 +0x538 的函数）、`FUN_140009c40`（PnP 通知回调），确定最终如何把“设备对象”变成可用的 SMMU interface 函数表。
