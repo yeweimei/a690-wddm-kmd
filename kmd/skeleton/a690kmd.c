@@ -618,6 +618,68 @@ static VOID A690MaybeIoctlProbe(VOID)
     A690IoctlProbe();
 }
 
+
+/* ---- OS IOMMU interface probe (ntoskrnl IoGetIommuInterface) ----
+ * Windows exposes DMA_IOMMU_INTERFACE (wdm.h): Version + function pointers
+ * (CreateDomain, DeleteDomain, AttachDevice, DetachDevice, FlushDomain,
+ *  FlushDomainByVaList, QueryInputMappings, MapLogicalRange, UnmapLogicalRange,
+ *  MapIdentityRange, UnmapIdentityRange, SetDeviceFaultReporting, ConfigureDomain).
+ * qciommu/qcsmmu import it; we resolve it dynamically and dump v1.
+ */
+typedef NTSTATUS (NTAPI *A690_PFN_GET_IOMMU_IFACE)(ULONG Version, PVOID InterfaceOut);
+
+static VOID A690IommuIfaceProbe(VOID)
+{
+    UNICODE_STRING fn;
+    A690_PFN_GET_IOMMU_IFACE pfn;
+    UCHAR iface[0x80];
+    NTSTATUS st;
+    ULONG i;
+
+    A690LogText("iommuif probe start\r\n");
+    RtlInitUnicodeString(&fn, L"IoGetIommuInterface");
+    pfn = (A690_PFN_GET_IOMMU_IFACE)MmGetSystemRoutineAddress(&fn);
+    A690Log2("iommuif fn", (ULONG_PTR)pfn, 0);
+    if (!pfn)
+        return;
+    RtlZeroMemory(iface, sizeof(iface));
+    st = pfn(1u, iface);
+    A690Log2("iommuif status/ver", (ULONG_PTR)st, (ULONG_PTR)*(PULONG)iface);
+    if (NT_SUCCESS(st)) {
+        for (i = 0; i < 16; i++)
+            A690Log2("iommuif raw", i, ((PULONG64)iface)[i]);
+    }
+    A690LogText("iommuif probe done\r\n");
+}
+
+/* Separate one-shot registry switch: Services\a690kmd\Parameters\IommuProbe=1 */
+static VOID A690MaybeIommuProbe(VOID)
+{
+    RTL_QUERY_REGISTRY_TABLE q[2];
+    ULONG v = 0;
+
+    RtlZeroMemory(q, sizeof(q));
+    q[0].Flags = RTL_QUERY_REGISTRY_DIRECT | RTL_QUERY_REGISTRY_TYPECHECK;
+    q[0].Name = L"IommuProbe";
+    q[0].EntryContext = &v;
+    q[0].DefaultType = (REG_DWORD << RTL_QUERY_REGISTRY_TYPECHECK_SHIFT) | REG_NONE;
+    if (!NT_SUCCESS(RtlQueryRegistryValues(
+            RTL_REGISTRY_ABSOLUTE,
+            L"\\Registry\\Machine\\SYSTEM\\CurrentControlSet\\Services\\a690kmd\\Parameters",
+            q, NULL, NULL)) || v != 1) {
+        return;
+    }
+    {
+        ULONG zero = 0;
+        (VOID)RtlWriteRegistryValue(
+            RTL_REGISTRY_ABSOLUTE,
+            L"\\Registry\\Machine\\SYSTEM\\CurrentControlSet\\Services\\a690kmd\\Parameters",
+            L"IommuProbe", REG_DWORD, &zero, sizeof(zero));
+    }
+    A690Log2("iommuif flag consumed", v, 0);
+    A690IommuIfaceProbe();
+}
+
 /* Separate one-shot registry switch: Services\a690kmd\Parameters\SosiProbe=1 */
 static VOID A690MaybeSosiProbe(VOID)
 {
@@ -741,6 +803,7 @@ static NTSTATUS APIENTRY A690StartDevice(PVOID ctx, PDXGK_START_INFO start,
     A690MaybeSmmuIfProbe();
     A690MaybeSosiProbe();
     A690MaybeIoctlProbe();
+    A690MaybeIommuProbe();
     A690Log2("StartDevice done", a->StartInfo.AdapterLuid.LowPart, 0);
     DbgPrint("A690KMD: WDDM adapter started (LUID=%08x:%08x)\n",
              start->AdapterLuid.HighPart, start->AdapterLuid.LowPart);
