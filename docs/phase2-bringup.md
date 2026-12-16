@@ -126,3 +126,19 @@
 - 接口获取方式（QCDX 反编译）：调用 adapter 里的 `RegisterInterfaceCb` / `ActivateInterfaceCb` 指针函数（+0x7ab0 / +0x7ac8 / +0x7af0），拿到 0x588 字节 SMMU info 表；这些字段的赋值点还没定位（扫描 `ldr [x, #0x7ab0]` 多，未找到 store 点，可能是 memcpy/表拷贝）。
 - 查过 qcpil.sys / qcglink8280.sys / qcscm.sys / qcsubsys8280.sys 的字符串，没有 `RegisterInterfaceCb` 等名字 → 这套接口框架不在这几个驱动里，可能是 QCDX 内部封装或另有宿主驱动（继续找）。
 - 测试机上还有 `qciommu` 驱动（Qualcomm IOMMU）——可能是 SMMU/接口管理的另一个候选，下一步可查。
+
+## 2026-12-16 17:3x：找到 SMMU 设备接口的真实提供方：qciommu
+
+- `qciommu.sys`（服务 `qciommu`，绑定 `ACPI\QCOM068F\0` / `\1`，设备名 Qualcomm(R) IOMMU Device，KMDF+DMF 驱动）才是注册 SMMU 设备接口的驱动：
+  - `QCOM068F\0` 注册设备接口 `{36079AE4-78E8-452D-AF50-0CFF78B2F1CA}`（= qcsmmu/qciommu Parameters\0\Guid）
+  - `QCOM068F\1` 注册设备接口 `{9833C712-3292-4FFB-B0F4-2BD20E1F7F66}`（Parameters\1\Guid）
+  - 这两个接口在 `HKLM\SYSTEM\CurrentControlSet\Control\DeviceClasses` 下可见（`##?#ACPI#QCOM068F#0#{36079ae4...}` 等）。
+- `qciommu` 设备本身无 MMIO 资源（ACPI 资源为空），是逻辑 IOMMU 设备；它用 DMF（Dmf_DeviceInterfaceTarget / Dmf_IoctlHandler / Dmf_RequestTarget）和 `IoGetIommuInterface`。
+- 扩展 INF `qciommuext8280.inf` 给每实例配置了 `Parameters\N\Guid`、`ARMV`（ARMv8L）、`MMUV`（ARM SMMU500=0）、`CTXI`（客户端/上下文映射，列有 VIDEO/MDP/ROT/VFE/JPEG/LPASS_Q6/IPA/CRYPTO/FASTRPC/QDSS）、`S1AG` 等；`qcsmmu` 的 INF 也写同样的 `Parameters\N\Guid`。
+- `qciommu` 的 QCOM068F\0 设备接口 GUID {36079AE4} 和 QCDX 的 `VedInitSMMUInterface` 使用的 GUID 一致——所以 QCDX 的“SMMU Interface”来自 `qciommu` 设备接口（经 RegisterInterfaceCb/ActivateInterfaceCb 那个接口框架）。
+- 反编译 qciommu 的两个 GUID 引用函数（FUN_14000a1c0、FUN_140009740，路径 Device.cpp）：按 GUID 判断实例后调用 `FUN_140022798(lVar3, cbnum, ...)` 做上下文 bank 相关使能，属于电源/设备状态回调。
+
+### 下一步（可执行）
+1. 在自研 KMD 里实现：`IoGetDeviceInterfaces(&GUID_SMMU_IF, NULL, 0, &list)` → 取 symbolic link → `IoGetDeviceObjectPointer` → 发 `IRP_MN_QUERY_INTERFACE`（InterfaceType=同 GUID）→ 拿到 qciommu 的接口结构；
+2. 先只读出并记录接口函数表里的指针/版本/大小，再逐步调用它做 GMU 的 SMMU 映射。
+3. 另一个方向：直接打开 `ACPI\QCOM068F\0` 设备对象（无 MMIO，纯接口），避免触碰 qcsmmu 的 SMMU 寄存器。
