@@ -95,8 +95,9 @@ static BOOLEAN A690BranchOn(volatile UCHAR *base, ULONG off)
     ULONG v = A690Rr(base, off);
     ULONG i;
 
-    v = (v | A690_CBCR_ENABLE) & ~A690_CBCR_CLK_OFF;
-    A690Rw(base, off, v);
+    /* Like Linux clk_enable_regmap: touch only the enable bit; CLK_OFF (bit 31)
+     * is status, not something to write. */
+    A690Rw(base, off, v | A690_CBCR_ENABLE);
     for (i = 0; i < 150; i++) {
         if ((A690Rr(base, off) & A690_CBCR_CLK_OFF) == 0)
             return TRUE;
@@ -191,6 +192,16 @@ static BOOLEAN A690GpuPowerUp(void)
     A690BranchOn(gpucc, GPU_CC_HUB_AON_CBCR);
     A690BranchOn(gpucc, GPU_CC_HUB_CX_INT_CBCR);
     A690BranchOn(gpucc, GPU_CC_SMMU_VOTE_CBCR);
+    A690Log2("gcc memnoc/snoc after", A690Rr(gcc, GCC_GPU_MEMNOC_GFX_CBCR),
+             A690Rr(gcc, GCC_GPU_SNOC_DVM_CBCR));
+    A690Log2("gpucc ahb/cxo", A690Rr(gpucc, GPU_CC_AHB_CBCR),
+             A690Rr(gpucc, GPU_CC_CXO_CBCR));
+    A690Log2("gpucc crmu/cb", A690Rr(gpucc, GPU_CC_CRC_AHB_CBCR),
+             A690Rr(gpucc, GPU_CC_CB_CBCR));
+    A690Log2("gpucc hub_int/hub_aon", A690Rr(gpucc, GPU_CC_HUB_CX_INT_CBCR),
+             A690Rr(gpucc, GPU_CC_HUB_AON_CBCR));
+    A690Log2("gpucc cx_snoc/smmu_vote", A690Rr(gpucc, GPU_CC_CX_SNOC_DVM_CBCR),
+             A690Rr(gpucc, GPU_CC_SMMU_VOTE_CBCR));
     A690Log2("cx_gmu_cbcr", A690Rr(gpucc, GPU_CC_CX_GMU_CBCR), 0);
     A690Log2("cxo_cbcr after", A690Rr(gpucc, GPU_CC_CXO_CBCR),
              A690Rr(gpucc, GPU_CC_SMMU_VOTE_CBCR));
