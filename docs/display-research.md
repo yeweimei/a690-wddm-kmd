@@ -105,3 +105,71 @@ MateBook E Go 2023 的主屏就是 **双 DSI + DSC 1.1，1600×2560@120Hz**。
 - 说明：**DPU 寄存器窗口可读、版本对得上**。ROOT 测试设备用完已删除（display 只剩原厂 Adreno + Virtual Display）。
 - 下一步（B 阶段）：MDSS 时钟/电源（dispcc0 MDSS_GDSC、rpmhpd MMCX、DISP_CC_MDSS_CORE_BCR 等）、
   DPU 子块初始化（CTL/LM/SSPP/PP/INTF/DSC）——这是要真正写寄存器的阶段，先做只读校验再逐步开写。
+
+## 8. B 阶段只读实测（2026-12-17 22:3x）：活动显示状态寄存器快照
+
+探测方式：`Parameters\ProbeDpu=2` → `A690ProbeDpuDump()`，在 ROOT\A690KMD 测试设备上跑（mdss0）。
+
+### 8.0 三条教训（先看）
+- **mdss0 是 QCDX 驱动的活动显示子系统**（`0x0AE00000`）。sc8280xp DTS 里还有第二个 mdss1（`0x22000000`，dispcc1 `0x22100000`）；本机上它处于**电源门控**状态，**读它的寄存器会让 SoC 挂死并硬重启**（22:32 实测）。未给它上电前绝不要碰 mdss1（探测代码里的 mdss1 项已删除）。
+- DPU 寄存器在**屏幕关闭（DPMS blank / 息屏）时读回全 0（复位值）**；只有屏亮时才能 snap 到 QCDX 的活配置。测前先动一下鼠标唤醒屏幕。
+- DSI 6G（v2.5.1，`0x20050001`）的寄存器地址 = `dsi.xml` 偏移 **+4**（`DSI_6G_REG_SHIFT=4`；offset 0 是 `6G_HW_VERSION`）。
+
+### 8.1 时钟/电源（dispcc0 @0xAF00000 + GCC）
+| 寄存器（偏移） | 值 | 解读 |
+|---|---|---|
+| dispcc0 GDSCR (0x3000) | 0xf822f800 | bit31 PWR_ON=1 → MDSS_GDSC 上电 |
+| dispcc0 CORE_BCR (0x2000) | 0 | reset 已解 |
+| dispcc0 MDP_CBCR (0x200c) | 0x221 | bit0=1、CLK_OFF=0 → MDP clock 开 |
+| dispcc0 MDP_LUT_CBCR (0x202c) | 0x220 | LUT clock 未开 |
+| dispcc0 VSYNC_CBCR (0x203c) / AHB_CBCR (0x20bc) | 1 / 1 | 开 |
+| dispcc0 PLL0_MODE (0x0) | 0x80001805 | bit31 LOCK_DET=1（PLL0 锁定）；L=78 (0x4e)，alpha=0x2000 |
+| dispcc0 PLL1_MODE (0x1000) | 0x4 | 未锁定 |
+| dispcc0 MDP_RCG_CFG (0x20f8) | 0x105 | src_sel=1 |
+| GCC DISP_AHB (gcc 0x27004) | 0x9 | |
+| GCC DISP_HF_AXI (0x27010) / SF_AXI (0x27018) | 0x221 / 0x221 | 开 |
+| GCC DISP_XO (0x27028) | 0x1 | |
+
+### 8.2 DPU 活动配置（CTL0 路径）
+- top: `INTR_EN=0x0c000000`（INTF1 underrun/vsync 中断，bit26/27）；`DISP_INTF_SEL=0`（DPU 8.0 起该寄存器为 NOP）
+- ctl0: `CTL_TOP=0xf0000000`（group_id 0xf，video mode），`CTL_DSC_ACTIVE=0x3`（DSC0+DSC1），
+  `CTL_INTF_ACTIVE=0x6`（INTF1+INTF2），`CTL_INTF_MASTER=0x2`（INTF1 = master）
+- lm0: `OP_MODE=0x2`, `OUT_SIZE=0x0a000320`（800×2560）
+- lm1: `OP_MODE=0x80000002`（bit31 SPLIT_LEFT_RIGHT=1 → right mixer）, `OUT_SIZE=0x0a000320`
+- pp0..5: tear/fbc/dsc_mode 全 0（DPU 8.0 的 DSC/INTF 绑定走 per-CTL 的 active 位）
+- intf1: `TIMING_EN=1`, `CONFIG=0x80800000`, `CONFIG2=0x1111`（wide bus + data hctl + DCE data compress），
+  `PANEL_FORMAT=0x2100`
+- intf2: 时序寄存器与 intf1 相同，但 `TIMING_EN=0`（slave 接口不使能 timing engine）
+
+intf1 时序解码（半屏值，分屏 split 后）：
+- `INTF_HSYNC_CTL 0x01970028` → hsync_period=407, hsync_pulse_width=40
+- `INTF_DISPLAY_HCTL 0x015a0050` → hsync_start_x=80（hbp=40）, hsync_end_x=346（hfp=60）
+- `INTF_VSYNC_PERIOD_F0 0x0021fba0` = 407×5472 → v_total=5472
+- `INTF_VSYNC_PULSE_WIDTH_F0 0x65c` = 407×4 → vsync pulse 4
+- `INTF_DISPLAY_V_START 0x22fa` = 407×22 → vspw(4)+vbp(18)
+- `INTF_DISPLAY_V_END 0x1008f9` = 407×2582−1 → vtotal−vfp=2582 → vfp=2890
+- active_v_start/end = 0（无 border）；active_hctl=0
+- 压缩后每接口 active 宽 267（= ceil(800×8bpp / 24)，DSC bpp=8）
+
+→ **还原的面板整屏模式：1600×2560，htotal 1880（hfp 120, hspw 80, hbp 80），vtotal 5472（vspw 4, vbp 18, vfp 2890）**；
+  两块 LM 各 800×2560（左右分屏）。vfp 2890 异常大 —— 疑似 QCDX 为凑 120Hz 选的虚拟总行数，待面板手册核对。
+
+### 8.3 DSI 控制器（DSI0 与 DSI1 完全对称；基址 0x0AE94000 / 0x0AE96000，偏移已 +4）
+- `6G_HW_VERSION=0x20050001` → DSI 6G v2.5.1（对应 Linux `sa8775p_dsi_cfg`）
+- `CTRL=0x1f7`：ENABLE|VID_MODE_EN|CMD_MODE_EN|LANE0..3|CLK_EN（4 lane）
+- `VID_CFG0=0x02009130`：DST_FORMAT=RGB888(3)、TRAFFIC_MODE=NON_BURST_SYNCH_EVENT(1)、
+  BLLP_POWER_STOP、EOF_BLLP_POWER_STOP、DATABUS_WIDEN
+- `VID_CFG1=0`（RGB_SWAP=0）
+- `ACTIVE_H 0x015b0050`：start 80, end 347（→267）；`ACTIVE_V 0x0a160016`：start 22, end 2582（→2560）
+- `TOTAL 0x155f0196`：H_TOTAL=406→407，V_TOTAL=5471→5472
+- `ACTIVE_HSYNC 0x00280000`：start 0, end 40；`ACTIVE_VSYNC_VPOS 0x00040000`：start 0, end 4
+- `LANE_CTRL 0x01000000`（HS_REQ_SEL_PHY），`LANE_SWAP=0`，`CLK_CTRL=0x3f`（全开），
+  `CLK_STATUS` dsi0=0x008067c1 / dsi1=0x008077c1
+- `VIDEO_COMPRESSION_MODE_CTRL=0x03200b21`：EN=1、DATATYPE=0x0b（compressed pixel stream）、
+  WC=0x320=800、EOL_BYTE_NUM=2、PKT_PER_LINE 字段=0
+- PHY：`REV=0x24`, `CLK_CFG0=0x31`, `CTRL_0=0x7f`, `LANE_CFG0=0x21`
+- PLL：`feedback_divider=0x4e`(78), `system_muxes=0xc0`, `cmode=0x10`, `pll_cntrl=0x1c`, `outdiv=0`
+
+### 8.4 待补测（下一轮 ProbeDpu=2）
+- DSC 编码器活配置（0x80000+0x100 / +0x200，已加入 dump 表）与 `INTF_MUX`（0x25c）
+- 测前先唤醒屏幕（否则读回全 0）
