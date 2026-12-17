@@ -244,7 +244,7 @@ $clArgs = @(
     '/wd4146', '/wd4214', '/wd4201', '/wd4324', '/FS'
 ) + ($defs | ForEach-Object { "/D$_" }) + ($inc | ForEach-Object { "/I$_" })
 
-$sources = @('a690kmd.c', 'a690_smmu.c', 'a690_gmu.c', 'a690_disp.c', 'a690_dpu.c')
+$sources = @('a690kmd.c', 'a690_smmu.c', 'a690_gmu.c', 'a690_disp.c', 'a690_dpu.c', 'a690_dsi.c')
 $objs = @()
 foreach ($src in $sources) {
     $name = [IO.Path]::GetFileNameWithoutExtension($src)

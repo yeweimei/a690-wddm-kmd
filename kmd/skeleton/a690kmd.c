@@ -11,6 +11,7 @@
 #include "a690_gmu.h"
 #include "a690_disp.h"
 #include "a690_dpu.h"
+#include "a690_dsi.h"
 
 #define A690_TAG 'D69A'
 
@@ -1418,6 +1419,10 @@ static VOID A690ProbeDpu(VOID)
      * 6 = write plan (no flush), 7 = write plan + CTL flush/start */
     if (probe == 8)
         A690DpuDumpSspp(A690Log2);
+    else if (probe == 10)
+        A690DsiProgram(0, A690Log2);
+    else if (probe == 11)
+        A690DsiProgram(A690_DSI_PROG_WRITE | A690_DSI_PROG_FORCE, A690Log2);
     else if (probe == 5)
         A690DpuProgram(0, A690Log2);
     else if (probe == 6)
