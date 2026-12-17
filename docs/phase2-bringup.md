@@ -479,3 +479,44 @@ reason 11 的 NOT_SUPPORTED 来自 `DpiFdoInvalidateChildRelations` 透传的 Di
 - 方案 B：确认集成面板 bit(FDO+0xfc9 bit2)是否置位；若置位，应答 QAI 17/23(INTEGRATED_DISPLAY_DESCRIPTOR/2)，
   当前我们 KMD 未处理 type 17/23（会 NOT_SUPPORTED）。
 - 方案 C：给 QueryAdapterInfo 未识别类型的默认分支也加一条日志，确认是否真没被问到 type 17/23。
+
+## 2026-12-17 11:1x–11:3x：真机复测 + ETW trace（结果：仍 reason 11 NOT_SUPPORTED）
+
+### 兜底方案（已部署，留用）
+- 注册计划任务 `A690Watchdog`（AtStartup, SYSTEM, delay 30s, 跑
+  `C:\Users\HUAWEI\a690kmd-skeleton\a690_watchdog.ps1`）。
+- 协议：烧驱动前设 `HKLM\SOFTWARE\A690Test\PendingRevert=1`。watchdog 启动后：
+  60s 后若 `ACPI\VEN_QCOM&DEV_0636` 服务=a690kmd 且 ProblemCode!=0 → 立刻 devcon 回滚原厂 INF 并重启；
+  否则再等 240s，若仍为 a690kmd（无人工清除标志）→ 无条件回滚+重启；若已不是 a690kmd → 清标志退出。
+  （新脚本不再使用 `a690_keep` 豁免，符合用户要求）
+- 另外 Tailscale(Automatic) 一直在运行 → 即便黑屏仍能 SSH。
+- 回滚 INF：`C:\Windows\System32\DriverStore\FileRepository\qcdx8280-2026.inf_arm64_72d6003ed059a4bc\qcdx8280-2026.inf`
+- 实测：devcon update 到 a690kmd → STATUS=Error PROB=43；devcon update 回原厂 → Status=OK SVC=QCDX PROB=0。
+
+### 真机复测结论
+- 清除 9 个残留 `ROOT\DISPLAY\0000-0008` 后，绑真实 ACPI GPU：**仍然** Device Error PROB=43，
+  event 549: Status 0xC00000BB, reason StartAdapter_DpiFdoCreateRelatedObjectsFailed（reason 11）。
+  → 残留设备不是根因。
+- 驱动包（10:08 的 a690kmd.sys，commit 1a264bc 构建）无变化；KMD 日志停在 RecommendMonitorModes（add st 0），之后无 DDI。
+
+### ETW（Microsoft-Windows-DxgKrnl provider {802EC45A-...}）观察
+- 用 `logman create trace a690dxg -p Microsoft-Windows-DxgKrnl 0xffffffffffffffff 0xff -o ... -ets` 抓到 13.6MB etl（tracerpt -> XML 158MB）。
+- 有 DdiStartDevice 事件：先 (NumVidPnSources=32, ChildCount=0) 再 (1,1) 成功。
+- DdiQueryChildRelations: ChildRelationSize=56 (=2×28), ChildCount=2 → **正常**：
+  反编译 DpiFdoEnumChildDevices 里 buffer size = (NumChildren+1)*0x1c（多一个 sentinel slot）。
+  两个 descriptor slot 的第 1 个 = 我们填的（0x1=TypeVideoOutput, 0x80000000=VOT_INTERNAL, 1=MOA_NONE, Hpd=1, AcpiUid=0, ChildUid=0），第 2 个全 0。
+- DdiQueryDeviceDescriptor: 我们的返回 Status 0xC01D0001 (STATUS_MONITOR_NO_DESCRIPTOR) ✓
+- **DdiQueryInterface 事件：dxgkrnl 在 StartDevice 前后两次查询 `{94bb3993-c6c3-4da7-8949-a1138232e759}`，我们返回 0xC00000BB（Status=...）**。
+  （另一个未知 GUID 7d1788d3-… 也查过）— 目前看是可选能力探测（早于 StartDevice），未必是 reason 11 的根因。
+- DdiDisplayDetectControl 事件只在别的 adapter（vendor）上下文出现；我们 adapter 期间没有（=bit3=0 走内部 Handle 路径，没调 KMD DDI）。
+- DpiFdoStartAdapterFailed 事件: GraphicsVendorId=0x4D4F4351, Status=0xC00000BB, FailureReason=11。
+- 无法拿到 WdLog(WPP) 行号（manifest trace 不含）；WPP 需要另找 control GUID。
+
+### 仍待定位
+- `DpiFdoCreateRelatedObjects` 内部 4 个候选里，按现有证据只剩 `DpiGdoCreateGdiObjects` 返回 NOT_SUPPORTED
+  （其子调用：DpiAppendNumberToString / WdmlibIoCreateDeviceSecure / IoCreateSymbolicLink /
+  IoRegisterDeviceInterface(GUID_DEVINTERFACE_DISPLAY_ADAPTER) / DpiGdoSetupGdiParameters(注册表) / IoSetDeviceInterfaceState）。
+- 下一步候选：
+  (a) 找到 dxgkrnl WPP trace GUID 拿 WdLog 行号（WdLogGlobalForLineNumber 会精确指向出错的分支）；
+  (b) 在 KMD 侧制造差异实验（比如先注册 DisplayDetectControl DDI、或补答 94bb3993 接口）看是否改变；
+  (c) 找一台有 display-capable 的开源 KMD（如 elish 的 DisplayEnable=1 是否真跑过 ACPI GPU0）参考。
