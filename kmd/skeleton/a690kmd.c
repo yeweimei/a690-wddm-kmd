@@ -1412,7 +1412,9 @@ static VOID A690ProbeDpu(VOID)
 
     /* 5 = read-only DPU sub-block plan verify (CTL/LM/INTF/DSC/PP)
      * 6 = write plan (no flush), 7 = write plan + CTL flush/start */
-    if (probe == 5)
+    if (probe == 8)
+        A690DpuDumpSspp(A690Log2);
+    else if (probe == 5)
         A690DpuProgram(0, A690Log2);
     else if (probe == 6)
         A690DpuProgram(A690_DPU_PROG_WRITE | A690_DPU_PROG_FORCE, A690Log2);

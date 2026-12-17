@@ -506,3 +506,75 @@ NTSTATUS A690DpuProgram(ULONG Flags, A690_LOG_FN Log)
     MmUnmapIoSpace((PVOID)mdp, A690_MDP_SIZE);
     return ok ? STATUS_SUCCESS : STATUS_UNSUCCESSFUL;
 }
+
+
+/* ---- SSPP (source pipe) live state dump ---- */
+
+/* dpu_8_0_sc8280xp.h: sspp_0..3 (VIG) at 0x4000/0x6000/0x8000/0xa000,
+ * sspp_8..11 (DMA) at 0x24000/0x26000/0x28000/0x2a000 */
+static const ULONG g_A690SsppBase[8] = {
+    0x04000u, 0x06000u, 0x08000u, 0x0a000u,
+    0x24000u, 0x26000u, 0x28000u, 0x2a000u,
+};
+
+typedef struct _A690_SSPP_REG {
+    ULONG Off;
+    const char *Name;
+} A690_SSPP_REG;
+
+static const A690_SSPP_REG g_A690SsppRegs[] = {
+    { 0x000u, "src_size" },
+    { 0x008u, "src_xy" },
+    { 0x00cu, "out_size" },
+    { 0x010u, "out_xy" },
+    { 0x014u, "src0_addr" },
+    { 0x018u, "src1_addr" },
+    { 0x01cu, "src2_addr" },
+    { 0x020u, "src3_addr" },
+    { 0x024u, "ystride0" },
+    { 0x028u, "ystride1" },
+    { 0x030u, "src_format" },
+    { 0x034u, "unpack_pat" },
+    { 0x038u, "src_op_mode" },
+    { 0x03cu, "const_color" },
+    { 0x044u, "ubwc_static" },
+    { 0x048u, "fetch_config" },
+    { 0x060u, "danger_lut" },
+    { 0x064u, "safe_lut" },
+    { 0x068u, "creq_lut" },
+    { 0x06cu, "qos_ctrl" },
+    { 0x0b4u, "deci_config" },
+    { 0x170u, "multirect_op" },
+    { 0x330u, "clk_ctrl" },
+};
+
+NTSTATUS A690DpuDumpSspp(A690_LOG_FN Log)
+{
+    PHYSICAL_ADDRESS pa;
+    volatile UCHAR *mdp = NULL;
+    ULONG i, k;
+    char nm[64];
+
+    if (!Log)
+        return STATUS_INVALID_PARAMETER;
+
+    pa.QuadPart = A690_MDP_PA;
+    mdp = (volatile UCHAR *)MmMapIoSpaceEx(pa, A690_MDP_SIZE,
+                                           PAGE_READWRITE | PAGE_NOCACHE);
+    if (!mdp) {
+        Log("sspp dump map failed", 0, 0);
+        return STATUS_UNSUCCESSFUL;
+    }
+
+    for (i = 0; i < 8; i++) {
+        ULONG b = g_A690SsppBase[i];
+        for (k = 0; k < A690_ARRAY_SIZE(g_A690SsppRegs); k++) {
+            RtlStringCbPrintfA(nm, sizeof(nm), "sspp%u.%s", i,
+                               g_A690SsppRegs[k].Name);
+            Log(nm, A690DpuRead(mdp, b + g_A690SsppRegs[k].Off), 0);
+        }
+    }
+    Log("sspp dump done", 1, 0);
+    MmUnmapIoSpace((PVOID)mdp, A690_MDP_SIZE);
+    return STATUS_SUCCESS;
+}

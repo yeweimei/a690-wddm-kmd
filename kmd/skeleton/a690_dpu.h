@@ -29,3 +29,6 @@
  * plan (verify mode) or the readback matches after programming.
  */
 NTSTATUS A690DpuProgram(ULONG Flags, A690_LOG_FN Log);
+
+/* Read-only dump of the 8 SSPP blocks (live QCDX state) for reverse engineering. */
+NTSTATUS A690DpuDumpSspp(A690_LOG_FN Log);
