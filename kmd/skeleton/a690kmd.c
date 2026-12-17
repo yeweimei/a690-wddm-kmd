@@ -1085,6 +1085,203 @@ static VOID A690ProbeGpu(VOID)
 #define A690_DPU_MDSS_PA 0x0AE00000ULL
 #define A690_DPU_MDP_PA  0x0AE01000ULL
 #define A690_DPU_VBIF_PA 0x0AEB0000ULL
+#define A690_DPU_DISPCC_PA 0x0AF00000ULL
+#define A690_DPU_GCC_DISP_PA 0x00127000ULL   /* GCC 0x100000 + disp clock page 0x27000 */
+#define A690_DPU_DSI0_PA 0x0AE94000ULL       /* dsi0 ctrl 0x0..0x400, phy 0x400, pll 0x900 */
+#define A690_DPU_DSI1_PA 0x0AE96000ULL
+
+#define A690_ARRAY_SIZE(a) (sizeof(a) / sizeof((a)[0]))
+
+typedef struct _A690_REG_ENTRY {
+    ULONG Off;
+    const char *Name;
+} A690_REG_ENTRY;
+
+static VOID A690DumpRegTable(const char *prefix, volatile UCHAR *base,
+                             const A690_REG_ENTRY *tbl, ULONG count)
+{
+    ULONG i;
+
+    for (i = 0; i < count; i++) {
+        char buf[160];
+        RtlStringCbPrintfA(buf, sizeof(buf), "%s.%s %08x\r\n",
+                           prefix, tbl[i].Name, A690Rr(base, tbl[i].Off));
+        A690LogText(buf);
+    }
+}
+
+/* --- read-only register lists (offsets from Linux sc8280xp sources) --- */
+static const A690_REG_ENTRY g_A690DispccRegs[] = {
+    { 0x3000, "gdscr" }, { 0x3004, "gds_hw" }, { 0x2000, "core_bcr" },
+    { 0x200c, "mdp_cbcr" }, { 0x202c, "lut_cbcr" }, { 0x203c, "vsync_cbcr" },
+    { 0x20bc, "ahb_cbcr" }, { 0x20f4, "mdp_rcg_cmd" }, { 0x20f8, "mdp_rcg_cfg" },
+    { 0x20fc, "mdp_rcg_m" }, { 0x2100, "mdp_rcg_n" }, { 0x2364, "ahb_rcg_cmd" },
+    { 0x2124, "vsync_rcg_cmd" },
+    { 0x0, "pll0_mode" }, { 0x4, "pll0_l" }, { 0x8, "pll0_cal" },
+    { 0xc, "pll0_user" }, { 0x10, "pll0_user_u" }, { 0x14, "pll0_user_u1" },
+    { 0x18, "pll0_cfg" }, { 0x30, "pll0_status" }, { 0x38, "pll0_opmode" },
+    { 0x40, "pll0_alpha" },
+    { 0x1000, "pll1_mode" }, { 0x1004, "pll1_l" }, { 0x100c, "pll1_user" },
+    { 0x1030, "pll1_status" }, { 0x1038, "pll1_opmode" },
+    { 0xa000, "int2_gdscr" },
+};
+
+static const A690_REG_ENTRY g_A690GccDispRegs[] = {
+    { 0x04, "disp_ahb" }, { 0x10, "disp_hf_axi" },
+    { 0x18, "disp_sf_axi" }, { 0x28, "disp_xo" },
+};
+
+static const A690_REG_ENTRY g_A690MdssRegs[] = {
+    { 0x0, "hw_version" }, { 0x58, "ubwc_dec_hw_version" },
+    { 0x144, "ubwc_static" }, { 0x150, "ubwc_ctrl_2" },
+    { 0x154, "ubwc_prediction" },
+};
+
+static const A690_REG_ENTRY g_A690MdpTopRegs[] = {
+    { 0x004, "disp_intf_sel" }, { 0x010, "intr_en" }, { 0x028, "sspp_spare" },
+    { 0x2f4, "split_en" }, { 0x2f8, "split_upper" }, { 0x3f0, "split_lower" },
+    { 0x410, "out_ctl_0" }, { 0x450, "dce_sel" },
+};
+
+static const A690_REG_ENTRY g_A690CtlRegs[] = {
+    { 0x014, "top" }, { 0x0e4, "m3d_active" }, { 0x0e8, "dsc_active" },
+    { 0x0f4, "intf_active" }, { 0x12c, "pipe_active" },
+    { 0x130, "layer_active" }, { 0x134, "intf_master" },
+};
+
+static const A690_REG_ENTRY g_A690LmRegs[] = {
+    { 0x00, "op_mode" }, { 0x04, "out_size" },
+};
+
+static const A690_REG_ENTRY g_A690PpRegs[] = {
+    { 0x00, "tear_check_en" }, { 0x34, "fbc_mode" }, { 0xa0, "dsc_mode" },
+};
+
+static const A690_REG_ENTRY g_A690IntfRegs[] = {
+    { 0x000, "timing_en" }, { 0x004, "config" }, { 0x008, "hsync_ctl" },
+    { 0x00c, "vsync_period_f0" }, { 0x010, "vsync_period_f1" },
+    { 0x014, "vsync_pulse_f0" }, { 0x01c, "disp_v_start" },
+    { 0x024, "disp_v_end" }, { 0x02c, "active_v_start" },
+    { 0x034, "active_v_end" }, { 0x03c, "disp_hctl" },
+    { 0x040, "active_hctl" }, { 0x050, "polarity" }, { 0x060, "config2" },
+    { 0x090, "panel_format" }, { 0x0a8, "frame_line_count_en" },
+};
+
+static const A690_REG_ENTRY g_A690VbifRegs[] = {
+    { 0x000, "version" }, { 0x008, "clk_force0" }, { 0x00c, "clk_force1" },
+    { 0x020, "qos_remap00" }, { 0x0ac, "write_gather" },
+    { 0x0b0, "in_rd_lim0" }, { 0x0d0, "out_rd_lim0" },
+    { 0x160, "amemtype0" }, { 0x200, "xin_halt_ctrl0" },
+};
+
+static const A690_REG_ENTRY g_A690DsiRegs[] = {
+    { 0x000, "ctrl" }, { 0x00c, "vid_cfg0" }, { 0x01c, "vid_cfg1" },
+    { 0x020, "active_h" }, { 0x024, "active_v" }, { 0x028, "total" },
+    { 0x02c, "hsync" }, { 0x030, "vsync_hpos" }, { 0x034, "vsync_vpos" },
+    { 0x080, "trig_ctrl" }, { 0x0a8, "lane_ctrl" }, { 0x0ac, "lane_swap" },
+    { 0x114, "reset" }, { 0x118, "clk_ctrl" }, { 0x11c, "clk_status" },
+    { 0x128, "phy_reset" }, { 0x1f0, "version" }, { 0x29c, "vid_comp" },
+};
+
+static const A690_REG_ENTRY g_A690DsiPhyRegs[] = {
+    { 0x000, "rev0" }, { 0x010, "clk_cfg0" }, { 0x024, "ctrl_0" },
+    { 0x034, "lane_cfg0" }, { 0x03c, "pll_cntrl" },
+};
+
+static const A690_REG_ENTRY g_A690DsiPllRegs[] = {
+    { 0x024, "feedback_divider" }, { 0x028, "system_muxes" },
+    { 0x030, "cmode" }, { 0x040, "pll_cntrl" }, { 0x0a8, "outdiv" },
+};
+
+static VOID A690ProbeDpuDump(VOID)
+{
+    PHYSICAL_ADDRESS pa;
+    volatile UCHAR *mdp = NULL, *vbif = NULL, *mdss = NULL;
+    volatile UCHAR *dispcc = NULL, *gcc = NULL, *dsi0 = NULL, *dsi1 = NULL;
+    ULONG i;
+    char pfx[32];
+
+    pa.QuadPart = A690_DPU_MDP_PA;
+    mdp = (volatile UCHAR *)MmMapIoSpaceEx(pa, 0x90000u, PAGE_READWRITE | PAGE_NOCACHE);
+    pa.QuadPart = A690_DPU_VBIF_PA;
+    vbif = (volatile UCHAR *)MmMapIoSpaceEx(pa, 0x3000u, PAGE_READWRITE | PAGE_NOCACHE);
+    pa.QuadPart = A690_DPU_MDSS_PA;
+    mdss = (volatile UCHAR *)MmMapIoSpaceEx(pa, PAGE_SIZE, PAGE_READWRITE | PAGE_NOCACHE);
+    pa.QuadPart = A690_DPU_DISPCC_PA;
+    dispcc = (volatile UCHAR *)MmMapIoSpaceEx(pa, 0x20000u, PAGE_READWRITE | PAGE_NOCACHE);
+    pa.QuadPart = A690_DPU_GCC_DISP_PA;
+    gcc = (volatile UCHAR *)MmMapIoSpaceEx(pa, PAGE_SIZE, PAGE_READWRITE | PAGE_NOCACHE);
+    pa.QuadPart = A690_DPU_DSI0_PA;
+    dsi0 = (volatile UCHAR *)MmMapIoSpaceEx(pa, PAGE_SIZE, PAGE_READWRITE | PAGE_NOCACHE);
+    pa.QuadPart = A690_DPU_DSI1_PA;
+    dsi1 = (volatile UCHAR *)MmMapIoSpaceEx(pa, PAGE_SIZE, PAGE_READWRITE | PAGE_NOCACHE);
+    A690Log2("dpdump maps",
+             ((ULONG_PTR)(mdp != NULL) << 0) | ((ULONG_PTR)(vbif != NULL) << 1) |
+             ((ULONG_PTR)(mdss != NULL) << 2) | ((ULONG_PTR)(dispcc != NULL) << 3) |
+             ((ULONG_PTR)(gcc != NULL) << 4) | ((ULONG_PTR)(dsi0 != NULL) << 5) |
+             ((ULONG_PTR)(dsi1 != NULL) << 6), 0);
+
+    if (dispcc)
+        A690DumpRegTable("dp.dispcc", dispcc, g_A690DispccRegs,
+                         A690_ARRAY_SIZE(g_A690DispccRegs));
+    if (gcc)
+        A690DumpRegTable("dp.gcc", gcc, g_A690GccDispRegs,
+                         A690_ARRAY_SIZE(g_A690GccDispRegs));
+    if (mdss)
+        A690DumpRegTable("dp.mdss", mdss, g_A690MdssRegs,
+                         A690_ARRAY_SIZE(g_A690MdssRegs));
+    if (mdp) {
+        A690DumpRegTable("dp.top", mdp, g_A690MdpTopRegs,
+                         A690_ARRAY_SIZE(g_A690MdpTopRegs));
+        for (i = 0; i < 6; i++) {
+            RtlStringCbPrintfA(pfx, sizeof(pfx), "dp.ctl%u", i);
+            A690DumpRegTable(pfx, mdp + 0x15000u + i * 0x1000u, g_A690CtlRegs,
+                             A690_ARRAY_SIZE(g_A690CtlRegs));
+        }
+        for (i = 0; i < 6; i++) {
+            RtlStringCbPrintfA(pfx, sizeof(pfx), "dp.lm%u", i);
+            A690DumpRegTable(pfx, mdp + 0x44000u + i * 0x1000u, g_A690LmRegs,
+                             A690_ARRAY_SIZE(g_A690LmRegs));
+        }
+        for (i = 0; i < 6; i++) {
+            RtlStringCbPrintfA(pfx, sizeof(pfx), "dp.pp%u", i);
+            A690DumpRegTable(pfx, mdp + 0x69000u + i * 0x1000u, g_A690PpRegs,
+                             A690_ARRAY_SIZE(g_A690PpRegs));
+        }
+        A690DumpRegTable("dp.intf1", mdp + 0x35000u, g_A690IntfRegs,
+                         A690_ARRAY_SIZE(g_A690IntfRegs));
+        A690DumpRegTable("dp.intf2", mdp + 0x36000u, g_A690IntfRegs,
+                         A690_ARRAY_SIZE(g_A690IntfRegs));
+    }
+    if (vbif)
+        A690DumpRegTable("dp.vbif", vbif, g_A690VbifRegs,
+                         A690_ARRAY_SIZE(g_A690VbifRegs));
+    if (dsi0) {
+        A690DumpRegTable("dp.dsi0", dsi0, g_A690DsiRegs,
+                         A690_ARRAY_SIZE(g_A690DsiRegs));
+        A690DumpRegTable("dp.phy0", dsi0 + 0x400u, g_A690DsiPhyRegs,
+                         A690_ARRAY_SIZE(g_A690DsiPhyRegs));
+        A690DumpRegTable("dp.pll0", dsi0 + 0x900u, g_A690DsiPllRegs,
+                         A690_ARRAY_SIZE(g_A690DsiPllRegs));
+    }
+    if (dsi1) {
+        A690DumpRegTable("dp.dsi1", dsi1, g_A690DsiRegs,
+                         A690_ARRAY_SIZE(g_A690DsiRegs));
+        A690DumpRegTable("dp.phy1", dsi1 + 0x400u, g_A690DsiPhyRegs,
+                         A690_ARRAY_SIZE(g_A690DsiPhyRegs));
+        A690DumpRegTable("dp.pll1", dsi1 + 0x900u, g_A690DsiPllRegs,
+                         A690_ARRAY_SIZE(g_A690DsiPllRegs));
+    }
+
+    if (mdp) MmUnmapIoSpace((PVOID)mdp, 0x90000u);
+    if (vbif) MmUnmapIoSpace((PVOID)vbif, 0x3000u);
+    if (mdss) MmUnmapIoSpace((PVOID)mdss, PAGE_SIZE);
+    if (dispcc) MmUnmapIoSpace((PVOID)dispcc, 0x20000u);
+    if (gcc) MmUnmapIoSpace((PVOID)gcc, PAGE_SIZE);
+    if (dsi0) MmUnmapIoSpace((PVOID)dsi0, PAGE_SIZE);
+    if (dsi1) MmUnmapIoSpace((PVOID)dsi1, PAGE_SIZE);
+    A690Log2("dpdump done", 1, 0);
+}
 
 static VOID A690ProbeDpu(VOID)
 {
@@ -1134,6 +1331,9 @@ static VOID A690ProbeDpu(VOID)
         MmUnmapIoSpace(mdss, PAGE_SIZE);
     }
     A690Log2("dpu probe done", probe, 0);
+
+    if (probe >= 2)
+        A690ProbeDpuDump();
 }
 
 typedef struct _A690_ADAPTER {
