@@ -69,5 +69,3 @@ MateBook E Go 2023 的主屏就是 **双 DSI + DSC 1.1，1600×2560@120Hz**。
 - 参考代码（Linux msm、elish）用于**行为对照**，不直接复制 GPL/AGPL 代码；自研 KMD 的 C 代码按 WDK 风格独立实现。
 - SC8280XP 的 DSI PHY 在 dts 写 5nm，对应驱动在 dsi_phy_7nm.c（配置在 7nm 文件里的 5nm 变体）。
 - MateBook E Go 2023 面板时序（Himax HX83121A）仍需找数据来源，这是阶段 C/D 的前置。
-EOF
-echo written
