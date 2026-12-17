@@ -304,7 +304,9 @@ if (-not $sdkUmLibArm64) {
     throw "Windows SDK um\arm64 import libs (kernel32.lib) not found; need Windows SDK $KitVersion with ARM64 support."
 }
 
+$msvcInclude = Join-Path (Split-Path (Split-Path (Split-Path $msvcBinResolved -Parent) -Parent) -Parent) 'include'
 $umdInc = @(
+    $msvcInclude,
     (Join-Path $wdkInclude 'um'),
     (Join-Path $wdkInclude 'shared'),
     (Join-Path $sdkInclude 'um'),
