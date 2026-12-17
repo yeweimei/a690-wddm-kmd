@@ -1207,10 +1207,14 @@ static const A690_REG_ENTRY g_A690DsiRegs[] = {
     { 0x000, "6g_hw_version" }, { 0x004, "ctrl" }, { 0x010, "vid_cfg0" },
     { 0x020, "vid_cfg1" }, { 0x024, "active_h" }, { 0x028, "active_v" },
     { 0x02c, "total" }, { 0x030, "hsync" }, { 0x034, "vsync_hpos" },
-    { 0x038, "vsync_vpos" }, { 0x084, "trig_ctrl" }, { 0x0ac, "lane_ctrl" },
-    { 0x0b0, "lane_swap" }, { 0x118, "reset" }, { 0x11c, "clk_ctrl" },
-    { 0x120, "clk_status" }, { 0x12c, "phy_reset" }, { 0x1f4, "version" },
-    { 0x2a0, "vid_comp" },
+    { 0x038, "vsync_vpos" }, { 0x03c, "cmd_dma_ctrl" },
+    { 0x040, "cmd_cfg0" }, { 0x044, "cmd_cfg1" }, { 0x084, "trig_ctrl" },
+    { 0x0a8, "lane_status" }, { 0x0ac, "lane_ctrl" },
+    { 0x0b0, "lane_swap" }, { 0x0c4, "clkout_timing" },
+    { 0x0cc, "eot_packet_ctrl" }, { 0x10c, "err_int_mask0" },
+    { 0x110, "intr_ctrl" }, { 0x118, "reset" }, { 0x11c, "clk_ctrl" },
+    { 0x120, "clk_status" }, { 0x12c, "phy_reset" }, { 0x180, "t_clk_pre_ext" },
+    { 0x1b8, "cmd_mdp_ctrl2" }, { 0x1f4, "version" }, { 0x2a0, "vid_comp" },
 };
 
 static const A690_REG_ENTRY g_A690DsiPhyRegs[] = {
