@@ -1107,8 +1107,8 @@ static NTSTATUS APIENTRY A690StartDevice(PVOID ctx, PDXGK_START_INFO start,
     A690Log2("StartDevice ver", dxgk ? dxgk->Version : 0, start ? start->AdapterLuid.LowPart : 0);
     a->StartInfo = *start;
     a->Dxgk = *dxgk;
-    *sources = 0;   /* render-only for now */
-    *children = 0;
+    *sources = 1;   /* display-capable adapter (1 source, 1 child) */
+    *children = 1;
     a->Started = TRUE;
     A690ProbeGpu();
     A690MaybeSmmuIfProbe();
@@ -1163,8 +1163,14 @@ static NTSTATUS APIENTRY A690QueryChildRelations(PVOID ctx,
                                                  ULONG size)
 {
     UNREFERENCED_PARAMETER(ctx);
-    UNREFERENCED_PARAMETER(rel);
     A690Log2("QueryChildRelations size", size, 0);
+    if (!rel || size < sizeof(DXGK_CHILD_DESCRIPTOR))
+        return STATUS_SUCCESS;
+    RtlZeroMemory(rel, size);
+    rel[0].ChildDeviceType = TypeVideoOutput;
+    rel[0].ChildCapabilities.HpdAwareness = HpdAwarenessAlwaysConnected;
+    rel[0].AcpiUid = 0;
+    rel[0].ChildUid = 0;
     return STATUS_SUCCESS;
 }
 
@@ -1172,9 +1178,293 @@ static NTSTATUS APIENTRY A690QueryChildStatus(PVOID ctx, PDXGK_CHILD_STATUS stat
                                               BOOLEAN nonDestructive)
 {
     UNREFERENCED_PARAMETER(ctx);
-    UNREFERENCED_PARAMETER(status);
     UNREFERENCED_PARAMETER(nonDestructive);
-    return STATUS_NOT_SUPPORTED;
+    if (!status)
+        return STATUS_INVALID_PARAMETER;
+    if (status->Type == StatusConnection) {
+        status->HotPlug.Connected = TRUE;
+        return STATUS_SUCCESS;
+    }
+    if (status->Type == StatusRotation) {
+        status->Rotation.Angle = 0;
+        return STATUS_SUCCESS;
+    }
+    return STATUS_SUCCESS;
+}
+
+/* ---------- minimal display capability: VidPN DDIs ---------- */
+#define A690_DISP_W 1920u
+#define A690_DISP_H 1200u
+#define A690_DISP_HZ 60u
+
+static VOID A690FillSignal(D3DKMDT_VIDEO_SIGNAL_INFO *s)
+{
+    RtlZeroMemory(s, sizeof(*s));
+    s->VideoStandard = D3DKMDT_VSS_OTHER;
+    s->TotalSize.cx = A690_DISP_W;
+    s->TotalSize.cy = A690_DISP_H;
+    s->ActiveSize = s->TotalSize;
+    s->VSyncFreq.Numerator = A690_DISP_HZ;
+    s->VSyncFreq.Denominator = 1;
+    s->HSyncFreq.Numerator = A690_DISP_HZ * A690_DISP_H;
+    s->HSyncFreq.Denominator = 1;
+    s->PixelRate = (SIZE_T)A690_DISP_W * A690_DISP_H * A690_DISP_HZ;
+    s->ScanLineOrdering = D3DDDI_VSSLO_PROGRESSIVE;
+}
+
+static BOOLEAN A690SourcePinned(const DXGK_VIDPN_INTERFACE *vi, D3DKMDT_HVIDPN vidpn,
+                                D3DDDI_VIDEO_PRESENT_SOURCE_ID src)
+{
+    D3DKMDT_HVIDPNSOURCEMODESET hs;
+    const DXGK_VIDPNSOURCEMODESET_INTERFACE *si;
+    const D3DKMDT_VIDPN_SOURCE_MODE *pin = NULL;
+    BOOLEAN pinned = FALSE;
+
+    if (!NT_SUCCESS(vi->pfnAcquireSourceModeSet(vidpn, src, &hs, &si)))
+        return FALSE;
+    if (NT_SUCCESS(si->pfnAcquirePinnedModeInfo(hs, &pin)) && pin) {
+        pinned = TRUE;
+        si->pfnReleaseModeInfo(hs, pin);
+    }
+    vi->pfnReleaseSourceModeSet(vidpn, hs);
+    return pinned;
+}
+
+static BOOLEAN A690TargetPinned(const DXGK_VIDPN_INTERFACE *vi, D3DKMDT_HVIDPN vidpn,
+                                D3DDDI_VIDEO_PRESENT_TARGET_ID tgt)
+{
+    D3DKMDT_HVIDPNTARGETMODESET ht;
+    const DXGK_VIDPNTARGETMODESET_INTERFACE *ti;
+    const D3DKMDT_VIDPN_TARGET_MODE *pin = NULL;
+    BOOLEAN pinned = FALSE;
+
+    if (!NT_SUCCESS(vi->pfnAcquireTargetModeSet(vidpn, tgt, &ht, &ti)))
+        return FALSE;
+    if (NT_SUCCESS(ti->pfnAcquirePinnedModeInfo(ht, &pin)) && pin) {
+        pinned = TRUE;
+        ti->pfnReleaseModeInfo(ht, pin);
+    }
+    vi->pfnReleaseTargetModeSet(vidpn, ht);
+    return pinned;
+}
+
+static NTSTATUS A690AssignSourceMode(const DXGK_VIDPN_INTERFACE *vi, D3DKMDT_HVIDPN vidpn,
+                                     D3DDDI_VIDEO_PRESENT_SOURCE_ID src)
+{
+    D3DKMDT_HVIDPNSOURCEMODESET hs;
+    const DXGK_VIDPNSOURCEMODESET_INTERFACE *si;
+    D3DKMDT_VIDPN_SOURCE_MODE *m;
+    NTSTATUS st;
+
+    st = vi->pfnCreateNewSourceModeSet(vidpn, src, &hs, &si);
+    if (!NT_SUCCESS(st))
+        return st;
+    st = si->pfnCreateNewModeInfo(hs, &m);
+    if (!NT_SUCCESS(st)) {
+        vi->pfnReleaseSourceModeSet(vidpn, hs);
+        return st;
+    }
+    m->Type = D3DKMDT_RMT_GRAPHICS;
+    m->Format.Graphics.PrimSurfSize.cx = A690_DISP_W;
+    m->Format.Graphics.PrimSurfSize.cy = A690_DISP_H;
+    m->Format.Graphics.VisibleRegionSize = m->Format.Graphics.PrimSurfSize;
+    m->Format.Graphics.Stride = A690_DISP_W * 4u;
+    m->Format.Graphics.PixelFormat = D3DDDIFMT_A8R8G8B8;
+    m->Format.Graphics.ColorBasis = D3DKMDT_CB_SRGB;
+    m->Format.Graphics.PixelValueAccessMode = D3DKMDT_PVAM_DIRECT;
+    st = si->pfnAddMode(hs, m);
+    if (!NT_SUCCESS(st)) {
+        si->pfnReleaseModeInfo(hs, m);
+        vi->pfnReleaseSourceModeSet(vidpn, hs);
+        return st;
+    }
+    st = vi->pfnAssignSourceModeSet(vidpn, src, hs);
+    if (!NT_SUCCESS(st))
+        vi->pfnReleaseSourceModeSet(vidpn, hs);
+    return st;
+}
+
+static NTSTATUS A690AssignTargetMode(const DXGK_VIDPN_INTERFACE *vi, D3DKMDT_HVIDPN vidpn,
+                                     D3DDDI_VIDEO_PRESENT_TARGET_ID tgt)
+{
+    D3DKMDT_HVIDPNTARGETMODESET ht;
+    const DXGK_VIDPNTARGETMODESET_INTERFACE *ti;
+    D3DKMDT_VIDPN_TARGET_MODE *m;
+    NTSTATUS st;
+
+    st = vi->pfnCreateNewTargetModeSet(vidpn, tgt, &ht, &ti);
+    if (!NT_SUCCESS(st))
+        return st;
+    st = ti->pfnCreateNewModeInfo(ht, &m);
+    if (!NT_SUCCESS(st)) {
+        vi->pfnReleaseTargetModeSet(vidpn, ht);
+        return st;
+    }
+    A690FillSignal(&m->VideoSignalInfo);
+    m->Preference = D3DKMDT_MP_PREFERRED;
+    st = ti->pfnAddMode(ht, m);
+    if (!NT_SUCCESS(st)) {
+        ti->pfnReleaseModeInfo(ht, m);
+        vi->pfnReleaseTargetModeSet(vidpn, ht);
+        return st;
+    }
+    st = vi->pfnAssignTargetModeSet(vidpn, tgt, ht);
+    if (!NT_SUCCESS(st))
+        vi->pfnReleaseTargetModeSet(vidpn, ht);
+    return st;
+}
+
+static NTSTATUS APIENTRY A690IsSupportedVidPn(HANDLE hAdapter, DXGKARG_ISSUPPORTEDVIDPN *p)
+{
+    UNREFERENCED_PARAMETER(hAdapter);
+    p->IsVidPnSupported = TRUE;
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS APIENTRY A690RecommendFunctionalVidPn(HANDLE hAdapter,
+    const DXGKARG_RECOMMENDFUNCTIONALVIDPN *p)
+{
+    UNREFERENCED_PARAMETER(hAdapter);
+    UNREFERENCED_PARAMETER(p);
+    return STATUS_GRAPHICS_NO_RECOMMENDED_FUNCTIONAL_VIDPN;
+}
+
+static NTSTATUS APIENTRY A690EnumVidPnCofuncModality(HANDLE hAdapter,
+                                                     const DXGKARG_ENUMVIDPNCOFUNCMODALITY *p)
+{
+    PA690_ADAPTER a = (PA690_ADAPTER)hAdapter;
+    const DXGK_VIDPN_INTERFACE *vi = NULL;
+    D3DKMDT_HVIDPNTOPOLOGY ht = NULL;
+    const DXGK_VIDPNTOPOLOGY_INTERFACE *ti = NULL;
+    const D3DKMDT_VIDPN_PRESENT_PATH *path = NULL, *next = NULL;
+    NTSTATUS st;
+
+    st = a->Dxgk.DxgkCbQueryVidPnInterface(p->hConstrainingVidPn,
+                                           DXGK_VIDPN_INTERFACE_VERSION_V1, &vi);
+    if (!NT_SUCCESS(st))
+        return st;
+    st = vi->pfnGetTopology(p->hConstrainingVidPn, &ht, &ti);
+    if (!NT_SUCCESS(st))
+        return st;
+    st = ti->pfnAcquireFirstPathInfo(ht, &path);
+    while (NT_SUCCESS(st) && path) {
+        D3DDDI_VIDEO_PRESENT_SOURCE_ID src = path->VidPnSourceId;
+        D3DDDI_VIDEO_PRESENT_TARGET_ID tgt = path->VidPnTargetId;
+        if (!A690SourcePinned(vi, p->hConstrainingVidPn, src))
+            (VOID)A690AssignSourceMode(vi, p->hConstrainingVidPn, src);
+        if (!A690TargetPinned(vi, p->hConstrainingVidPn, tgt))
+            (VOID)A690AssignTargetMode(vi, p->hConstrainingVidPn, tgt);
+        st = ti->pfnAcquireNextPathInfo(ht, path, &next);
+        ti->pfnReleasePathInfo(ht, path);
+        path = NT_SUCCESS(st) ? next : NULL;
+    }
+    if (st == STATUS_GRAPHICS_NO_MORE_ELEMENTS_IN_DATASET ||
+        st == STATUS_GRAPHICS_DATASET_IS_EMPTY)
+        st = STATUS_SUCCESS;
+    if (!NT_SUCCESS(st))
+        st = STATUS_SUCCESS;
+    return st;
+}
+
+static NTSTATUS APIENTRY A690SetVidPnSourceAddress(HANDLE hAdapter,
+                                                   const DXGKARG_SETVIDPNSOURCEADDRESS *p)
+{
+    PA690_ADAPTER a = (PA690_ADAPTER)hAdapter;
+    UNREFERENCED_PARAMETER(a);
+    A690Log2("SetVidPnSourceAddress addr", (ULONG_PTR)p->PrimaryAddress.QuadPart,
+             (ULONG_PTR)p->PrimarySegment);
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS APIENTRY A690SetVidPnSourceVisibility(HANDLE hAdapter,
+                                                      const DXGKARG_SETVIDPNSOURCEVISIBILITY *p)
+{
+    UNREFERENCED_PARAMETER(hAdapter);
+    A690Log2("SetVidPnSourceVisibility", p->VidPnSourceId, p->Visible);
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS APIENTRY A690CommitVidPn(HANDLE hAdapter,
+                                         const DXGKARG_COMMITVIDPN *p)
+{
+    UNREFERENCED_PARAMETER(hAdapter);
+    A690Log2("CommitVidPn", p->AffectedVidPnSourceId, (ULONG_PTR)p->hPrimaryAllocation);
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS APIENTRY A690UpdateActiveVidPnPresentPath(HANDLE hAdapter,
+    const DXGKARG_UPDATEACTIVEVIDPNPRESENTPATH *p)
+{
+    UNREFERENCED_PARAMETER(hAdapter);
+    UNREFERENCED_PARAMETER(p);
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS APIENTRY A690RecommendMonitorModes(HANDLE hAdapter,
+                                                   const DXGKARG_RECOMMENDMONITORMODES *p)
+{
+    D3DKMDT_MONITOR_SOURCE_MODE *m;
+    NTSTATUS st;
+
+    UNREFERENCED_PARAMETER(hAdapter);
+    st = p->pMonitorSourceModeSetInterface->pfnCreateNewModeInfo(p->hMonitorSourceModeSet, &m);
+    if (!NT_SUCCESS(st))
+        return st;
+    A690FillSignal(&m->VideoSignalInfo);
+    m->ColorBasis = D3DKMDT_CB_SRGB;
+    m->ColorCoeffDynamicRanges.FirstChannel = 8;
+    m->ColorCoeffDynamicRanges.SecondChannel = 8;
+    m->ColorCoeffDynamicRanges.ThirdChannel = 8;
+    m->ColorCoeffDynamicRanges.FourthChannel = 8;
+    m->Origin = D3DKMDT_MCO_DRIVER;
+    m->Preference = D3DKMDT_MP_PREFERRED;
+    st = p->pMonitorSourceModeSetInterface->pfnAddMode(p->hMonitorSourceModeSet, m);
+    if (!NT_SUCCESS(st)) {
+        p->pMonitorSourceModeSetInterface->pfnReleaseModeInfo(p->hMonitorSourceModeSet, m);
+        if (st == STATUS_GRAPHICS_MODE_ALREADY_IN_MODESET)
+            st = STATUS_SUCCESS;
+    }
+    return st;
+}
+
+static NTSTATUS APIENTRY A690RecommendVidPnTopology(HANDLE hAdapter,
+    const DXGKARG_RECOMMENDVIDPNTOPOLOGY *p)
+{
+    UNREFERENCED_PARAMETER(hAdapter);
+    UNREFERENCED_PARAMETER(p);
+    return STATUS_GRAPHICS_NO_RECOMMENDED_VIDPN_TOPOLOGY;
+}
+
+static NTSTATUS APIENTRY A690GetScanLine(HANDLE hAdapter, DXGKARG_GETSCANLINE *p)
+{
+    UNREFERENCED_PARAMETER(hAdapter);
+    p->InVerticalBlank = FALSE;
+    p->ScanLine = 0;
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS APIENTRY A690QueryVidPnHWCapability(HANDLE hAdapter,
+                                                    DXGKARG_QUERYVIDPNHWCAPABILITY *p)
+{
+    UNREFERENCED_PARAMETER(hAdapter);
+    RtlZeroMemory(&p->VidPnHWCaps, sizeof(p->VidPnHWCaps));
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS APIENTRY A690SetPointerPosition(HANDLE hAdapter,
+                                                const DXGKARG_SETPOINTERPOSITION *p)
+{
+    UNREFERENCED_PARAMETER(hAdapter);
+    UNREFERENCED_PARAMETER(p);
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS APIENTRY A690SetPointerShape(HANDLE hAdapter,
+                                             const DXGKARG_SETPOINTERSHAPE *p)
+{
+    UNREFERENCED_PARAMETER(hAdapter);
+    UNREFERENCED_PARAMETER(p);
+    return STATUS_SUCCESS;
 }
 
 static NTSTATUS APIENTRY A690QueryDeviceDescriptor(PVOID ctx, ULONG childUid,
@@ -1899,6 +2189,19 @@ DriverEntry(
     init.DxgkDdiInterruptRoutine = A690InterruptRoutine;
     init.DxgkDdiDpcRoutine = A690DpcRoutine;
     init.DxgkDdiQueryChildRelations = A690QueryChildRelations;
+    init.DxgkDdiIsSupportedVidPn = A690IsSupportedVidPn;
+    init.DxgkDdiRecommendFunctionalVidPn = A690RecommendFunctionalVidPn;
+    init.DxgkDdiEnumVidPnCofuncModality = A690EnumVidPnCofuncModality;
+    init.DxgkDdiSetVidPnSourceAddress = A690SetVidPnSourceAddress;
+    init.DxgkDdiSetVidPnSourceVisibility = A690SetVidPnSourceVisibility;
+    init.DxgkDdiCommitVidPn = A690CommitVidPn;
+    init.DxgkDdiUpdateActiveVidPnPresentPath = A690UpdateActiveVidPnPresentPath;
+    init.DxgkDdiRecommendMonitorModes = A690RecommendMonitorModes;
+    init.DxgkDdiRecommendVidPnTopology = A690RecommendVidPnTopology;
+    init.DxgkDdiGetScanLine = A690GetScanLine;
+    init.DxgkDdiQueryVidPnHWCapability = A690QueryVidPnHWCapability;
+    init.DxgkDdiSetPointerPosition = A690SetPointerPosition;
+    init.DxgkDdiSetPointerShape = A690SetPointerShape;
     init.DxgkDdiQueryChildStatus = A690QueryChildStatus;
     init.DxgkDdiQueryDeviceDescriptor = A690QueryDeviceDescriptor;
     init.DxgkDdiSetPowerState = A690SetPowerState;
