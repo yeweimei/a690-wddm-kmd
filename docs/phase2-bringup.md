@@ -376,3 +376,26 @@
 - 结论：B 路线（把 GPU 切给自研 KMD）要继续，就必须让适配器至少具备"显示能力"的口径
   （sources>=1、children>=1、display DDIs / VidPN），即进入 Phase 3 显示 bring-up 的范畴；
   纯 render-only 的骨架只能用于 ROOT 测试设备。
+
+## 2026-12-17 09:5x–10:0x：补最小显示能力（display DDI）
+
+- 依据 `WDDM Driver and Feature Caps`：Full Graphics 要求 display 全套 DDI。参考 elish（行为参考，不抄代码）补了：
+  - `StartDevice`: `*sources = 1; *children = 1`（原先 0/0 = render-only，被 dxgkrnl 拒）。
+  - `QueryChildRelations`: 1 个 `TypeVideoOutput` child（ChildUid 0, HpdAwarenessAlwaysConnected）；
+    `QueryChildStatus`: StatusConnection→Connected=TRUE、StatusRotation→0；`QueryDeviceDescriptor` 仍 NO_DESCRIPTOR。
+  - VidPN DDI 一组：`IsSupportedVidPn`、`RecommendFunctionalVidPn`（NO_RECOMMENDED_FUNCTIONAL_VIDPN）、
+    `EnumVidPnCofuncModality`（给 path 的 source/target 分配 mode set：1920x1200@60 A8R8G8B8 / signal）、
+    `SetVidPnSourceAddress`、`SetVidPnSourceVisibility`、`CommitVidPn`、`UpdateActiveVidPnPresentPath`、
+    `RecommendMonitorModes`（add 同一 mode）、`RecommendVidPnTopology`（NO_RECOMMENDED_VIDPN_TOPOLOGY）、
+    `GetScanLine`、`QueryVidPnHWCapability`、`SetPointerPosition`、`SetPointerShape`。
+  - QAI 新增：`DISPLAY_DRIVERCAPS_EXTENSION(16)`→0、`DISPLAYID_DESCRIPTOR(20)`→Length=0/pDescriptor=NULL。
+  - `DxgkDdiQueryInterface`：对 `GUID_DXGK_MIPI_DSI_INTERFACE`（14f9db8b-...）返回 stub
+    `DXGK_MIPI_DSI_INTERFACE`（DsiCaps/Transmission/Reset 空实现）；其余 GUID 仍 NOT_SUPPORTED。
+- 实测（ROOT 设备）：
+  - render-only 的 `PostDeviceIsRenderOnly` 失败**消失**，进入下一阶段：`StartAdapter_DpiFdoCreateRelatedObjectsFailed`
+    （Status 仍 `STATUS_NOT_SUPPORTED`）。
+  - 日志时序：QueryChildRelations → … → QueryInterface(7D1788D3 未认 & **DSI granted**) → QueryDeviceDescriptor x2 →
+    QAI displayid → RecommendMonitorModes（create/add st=0 成功）→ **之后没有任何 KMD DDI 被调用** → 失败。
+  - 给 display DDI 都加了日志；加了 QueryInterface GUID 日志；elish 的 QueryInterface 也是全部 NOT_SUPPORTED（不是主因）。
+- 未解决：`DpiFdoCreateRelatedObjects` 里哪个调用得到 NOT_SUPPORTED。候选：QueryInterface 里其它 GUID
+  （7D1788D3-92DB-4E8B-…、94BB3993-…）、child descriptor 细节（InterfaceTechnology 未设等）、或 dxgkrnl 内部对象创建。
