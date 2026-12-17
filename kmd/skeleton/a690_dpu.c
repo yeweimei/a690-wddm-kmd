@@ -708,23 +708,38 @@ NTSTATUS A690DpuSolidFill(ULONG Color0, ULONG Color1, A690_LOG_FN Log)
         return STATUS_UNSUCCESSFUL;
     }
 
-    /* VIG0 / VIG1: solid fill (format bit22) + constant color */
+    /* VIG0 / VIG1: solid fill (format bit22) + constant color.
+     * Linux _dpu_plane_color_fill_pipe(): src_rect = (0,0)-(w,h) and source
+     * addresses zeroed; so src_xy must be 0 for both pipes. */
     A690DpuWrite(mdp, 0x04000u + SSPP_SRC_FORMAT,
                  A690DpuRead(mdp, 0x04000u + SSPP_SRC_FORMAT) | (1u << 22));
+    A690DpuWrite(mdp, 0x04000u + 0x08u, 0u);  /* src_xy */
     A690DpuWrite(mdp, 0x04000u + 0x3cu, Color0);
     A690DpuWrite(mdp, 0x06000u + SSPP_SRC_FORMAT,
                  A690DpuRead(mdp, 0x06000u + SSPP_SRC_FORMAT) | (1u << 22));
+    A690DpuWrite(mdp, 0x06000u + 0x08u, 0u);  /* src_xy */
     A690DpuWrite(mdp, 0x06000u + 0x3cu, Color1);
 
-    /* CTL_LAYER: LM0 stage0 <- VIG0, LM1 stage0 <- VIG1 (BORDER_OUT bit24) */
-    A690DpuWrite(mdp, DPU_CTL_OFF + 0x000u, 0x01000001u);
-    A690DpuWrite(mdp, DPU_CTL_OFF + 0x004u, 0x01000008u);
+    /* CTL_LAYER: the only plane has pstate->stage = DPU_STAGE_0 (==1), and
+     * dpu_hw_ctl_setup_blendstage writes mix = stage+1 = 2 into the SSPP's
+     * field (shift 0 for VIG0, shift 3 for VIG1) + BORDER_OUT bit24.
+     * LM0 stage1 <- VIG0, LM1 stage1 <- VIG1 */
+    A690DpuWrite(mdp, DPU_CTL_OFF + 0x000u, 0x01000002u);
+    A690DpuWrite(mdp, DPU_CTL_OFF + 0x004u, 0x01000010u);
     A690DpuWrite(mdp, DPU_CTL_OFF + 0x040u, 0u);
     A690DpuWrite(mdp, DPU_CTL_OFF + 0x044u, 0u);
     A690DpuWrite(mdp, DPU_CTL_OFF + 0x070u, 0u);
     A690DpuWrite(mdp, DPU_CTL_OFF + 0x074u, 0u);
     A690DpuWrite(mdp, DPU_CTL_OFF + 0x0a0u, 0u);
     A690DpuWrite(mdp, DPU_CTL_OFF + 0x0a4u, 0u);
+
+    /* LM blend config for stage1 (blendstage_base[0] = 0x20):
+     * opaque: blend_op = FG_ALPHA_FG_CONST | BG_ALPHA_BG_CONST = 0x100,
+     * const_alpha = (bg>>8) | ((fg>>8)<<16) = 0xFF0000 (fg=opaque) */
+    A690DpuWrite(mdp, 0x44000u + 0x20u, 0x00000100u); /* LM0 BLEND0_OP */
+    A690DpuWrite(mdp, 0x44000u + 0x24u, 0x00FF0000u); /* LM0 CONST_ALPHA */
+    A690DpuWrite(mdp, 0x45000u + 0x20u, 0x00000100u);
+    A690DpuWrite(mdp, 0x45000u + 0x24u, 0x00FF0000u);
     Log("solid colors", Color0, Color1);
 
     RtlZeroMemory(&ctx, sizeof(ctx));
