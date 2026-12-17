@@ -78,8 +78,9 @@
 
 /* RCG configs (src_sel << 8 | src_div; hidden div = (field + 1) / 2) */
 #define DISPCC_MDP_RCG_CFG_500   0x00000105u /* PLL0 (1) / 3 -> 500 MHz */
-#define DISPCC_AHB_RCG_CFG_TCXO  0x00000000u /* TCXO (0) / 1 -> 19.2 MHz */
-#define DISPCC_VSYNC_RCG_CFG_TCXO 0x00000000u
+/* hidden div field = 2*div - 1, so div 1 is 0x1 (not 0x0) */
+#define DISPCC_AHB_RCG_CFG_TCXO  0x00000001u /* TCXO (0) / 1 -> 19.2 MHz */
+#define DISPCC_VSYNC_RCG_CFG_TCXO 0x00000001u
 
 #define A690_CBCR_ENABLE         1u
 #define A690_CBCR_CLK_OFF        0x80000000u
