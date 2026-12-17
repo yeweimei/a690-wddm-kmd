@@ -306,3 +306,52 @@ QCDX 当前活跃的 source pipe（`sspp0..3`=VIG0..3，`sspp4..7`=DMA0..3）：
 `src0_addr` 动态仅记录。实测 `ProbeDpu=5`：**141/141 命中**（DPU 113 + SSPP 28），differ=0；
 `ProbeDpu=6` FORCE 写：**141 次写入 readback 全 OK**，bad=0；再校验仍 141/141；显示设备 OK，boot 时间未变。
 ROOT 测试设备已清理。
+
+## 12. C 阶段实现（1）：DSI 控制器寄存器计划校验 `a690_dsi.c`
+
+新增 `kmd/skeleton/a690_dsi.c/.h`：`A690DsiProgram(Flags, Log)`，按 Linux `dsi_host.c`
+（`dsi_ctrl_enable()`/`dsi_timing_setup()`/`dsi_update_dsc_timing()`）公式对 DSI0(0xAE94000)/DSI1(0xAE96000)
+（6G v2.5.1，寄存器 = xml 偏移 + 4）算计划并比对。`ProbeDpu=10` 只读校验，`11` FORCE 写。
+
+### 12.1 模式参数（每接口）
+`hdisplay 267, hfp 60, hsw 40, hbp 40 → htotal 407；vdisplay 2560, vfp 2890, vsw 4, vbp 18 → vtotal 5472；
+bytes_per_line 800（slice_chunk_size × slice_count=1）`
+Linux 公式：`ha_start = htotal - hsync_start(=hdisplay+hfp) = 80`，`ha_end=347`，`va_start=22`，`va_end=2582`，
+`hs_end=40`，`vs_end=4`，`total = (vtotal-1)<<16 | (htotal-1)`。
+
+### 12.2 计划值（DSI0/DSI1 相同；实测 42/42 命中）
+| 寄存器（偏移） | 值 | 说明 |
+|---|---|---|
+| CTRL (0x004) | 0x1f7 | ENABLE|VID_MODE_EN|CMD_MODE_EN|LANE0-3|CLK_EN |
+| VID_CFG0 (0x010) | 0x02009130 | RGB888(3)<<4，traffic=1（NON_BURST_SYNCH_EVENT），BLLP/EOF power stop，DATABUS_WIDEN(bit25) |
+| VID_CFG1 (0x020) | 0 | 无 RGB swap |
+| ACTIVE_H (0x024) | 0x015b0050 | start 80 end 347 |
+| ACTIVE_V (0x028) | 0x0a160016 | start 22 end 2582 |
+| TOTAL (0x02c) | 0x155f0196 | H_TOTAL=406 V_TOTAL=5471 |
+| ACTIVE_HSYNC (0x030) | 0x00280000 | start 0 end 40（hspw） |
+| VSYNC_HPOS (0x034) | 0 | |
+| VSYNC_VPOS (0x038) | 0x00040000 | start 0 end 4（vspw） |
+| LANE_CTRL (0x0ac) | 0 | 非连续时钟（CLOCK_NON_CONTINUOUS）→ 不置位 |
+| LANE_SWAP (0x0b0) | 0 | |
+| CLK_CTRL (0x11c) | 0x3f | 6 个时钟使能（QCDX 不置 FORCE_ON_DYN_AHBM_HCLK bit9） |
+| CLKOUT_TIMING (0x0c4) | 0 | QCDX=0（mainline 会写 phy timing） |
+| EOT_PACKET_CTRL (0x0cc) | 1 | TX_EOT_APPEND |
+| ERR_INT_MASK0 (0x10c) | 0x6ffffbff | QCDX 值（mainline 写 0x13ff3fe0） |
+| CMD_CFG0/1 (0x040/0x044) | 0x00100008 / 0x00013c2c | 命令模式配置（QCDX 保留） |
+| CMD_MODE_MDP_CTRL2 (0x1b8) | 0x00110006 | 同上 |
+| RESET (0x118) / PHY_RESET (0x12c) | 0 / 0 | |
+| VIDEO_COMPRESSION_MODE_CTRL (0x2a0) | 0x03200b21 | WC=800，DATATYPE=0x0b，EOL_BYTE_NUM=2（800%3），PKT_PER_LINE 字段=0（1>>1），EN=1 |
+
+### 12.3 动态/实例差异（仅记录，不进计划）
+- `INTR_CTRL`、`CLK_STATUS`、`LANE_STATUS`、`CLKOUT_TIMING`（当前 0）
+- `TRIG_CTRL`：dsi0=0x04（DMA_TRIGGER=SW），dsi1=0x00010004（多 bit16，含义待查）
+- `CMD_DMA_CTRL`：dsi0=0x14000000，dsi1=0x94000000（dsi1 多 bit31 BROADCAST_EN）
+- `version=0x03000104`（MAJOR=3），`6g_hw_version=0x20050001`（v2.5.1）
+
+### 12.4 实测
+`ProbeDpu=10`：**42/42 命中**（21 项 × 2），differ=0；`ProbeDpu=11` FORCE 写：**42 次写入 readback 全 OK**，bad=0；
+再校验 42/42；显示设备 OK，boot 时间未变。
+
+### 12.5 下一步
+- DSI PHY（5nm，dsi_phy_7nm.c 的 8775p cfgs）+ PLL 寄存器计划；DSI 时钟（dispcc DSI0/DSI1 byte/pixel clocks）
+- 面板 Himax HX83121A 初始化命令/时序来源（cmd mode 发送）
