@@ -498,3 +498,19 @@ PHY0 PLL（45 项）：`feedback_divider=0x4e`、`system_muxes=0xc0`、`cmode=0x
 - SSPP 扫描地址（动态，未写）→ 没有 framebuffer，屏幕必黑；WDDM 显示 DDI（VidPN/Commit/Flip）还没做。
 - 面板 HX83121A 初始化命令（cmd mode）未知，面板可能仍在低功耗态。
 - 需要时回滚：`devcon update <qcdx8280-2026.inf> ACPI\VEN_QCOM&DEV_0636`（watchdog Revert() 同）、或设 PendingRevert=1 后重启交给 watchdog。
+
+## 18. CTL flush/start 实测（2026-12-18 01:1x，设备已由 a690kmd 控制）
+
+0.0.0.29 加 `A690DpuFlushStart(SsppFlush, Log)`（导出 `a690_dpu.c` 里原来的 static `A690DpuFlush`）
++ `Parameters\DpuFlush=1` 时在 BringUp 之后调用（SsppFlush=0x3，VIG0+VIG1）。
+
+实测（PendingRevert=1 下 devcon update 触发设备 restart → StartDevice → trial attempt 1 → BringUp → flush）：
+- `bringup start` → dpu 141 写入 / dsi 42 / phy 195 → `bringup done 1`
+- `dpu flush req 0x3` → `dpu flush start 0xC04200C3 0x20000000`（pending = SsppFlush|LM0/LM1 bit6/7|bit17|bit22|bit30|bit31；CTL_FLUSH 读回 0x20000000）
+- 系统存活（SSH 正常、DWM 仍 CreateDevice）；`PendingRevert` 已清 0 保持状态。
+
+**到此所有已验证的显示初始化步骤（power→DSI clocks→DPU→DSI→PHY→flush/start）都已在真机上由自研 KMD 跑过一遍，无崩溃。**
+下一步（要看到画面还缺的）：
+- SSPP 扫描地址/stride（动态，未写）→ 需要 WDDM 显示 DDI（VidPN/CommitVidPn/SetVidPnSourceAddress）提供 framebuffer；
+- 面板 HX83121A 初始化命令（cmd mode）：现在面板可能仍停在低功耗/黑屏态；
+- 背光；以及真实的 DPU 层/混合配置（CTL_LAYER 等）——目前只复刻了 QCDX live 的 CTL/LM/INTF/DSC/PP/SSPP 静态字段。
