@@ -614,7 +614,6 @@ static const A690_PHY_VAL g_A690PhyPllPlan[] = {
     { 0x19cu, 0x00u, "clock_inverters" },
     { 0x1a4u, 0x40u, "bias_control_1" },
     { 0x1a8u, 0x20u, "bias_control_2" },
-    { 0x1b0u, 0x51u, "common_status_one" }, /* read-only status in live? skip? */
 };
 
 static VOID A690DsiPhyPlanOne(A690_DSI_CTX *c, ULONG inst, volatile UCHAR *base)
