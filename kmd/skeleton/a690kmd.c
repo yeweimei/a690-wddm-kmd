@@ -1414,6 +1414,7 @@ static NTSTATUS APIENTRY A690RecommendMonitorModes(HANDLE hAdapter,
     UNREFERENCED_PARAMETER(hAdapter);
     A690Log2("RecommendMonitorModes", p->VideoPresentTargetId, 0);
     st = p->pMonitorSourceModeSetInterface->pfnCreateNewModeInfo(p->hMonitorSourceModeSet, &m);
+    A690Log2("RecommendMonitorModes create st", (ULONG_PTR)st, (ULONG_PTR)m);
     if (!NT_SUCCESS(st))
         return st;
     A690FillSignal(&m->VideoSignalInfo);
@@ -1425,6 +1426,7 @@ static NTSTATUS APIENTRY A690RecommendMonitorModes(HANDLE hAdapter,
     m->Origin = D3DKMDT_MCO_DRIVER;
     m->Preference = D3DKMDT_MP_PREFERRED;
     st = p->pMonitorSourceModeSetInterface->pfnAddMode(p->hMonitorSourceModeSet, m);
+    A690Log2("RecommendMonitorModes add st", (ULONG_PTR)st, 0);
     if (!NT_SUCCESS(st)) {
         p->pMonitorSourceModeSetInterface->pfnReleaseModeInfo(p->hMonitorSourceModeSet, m);
         if (st == STATUS_GRAPHICS_MODE_ALREADY_IN_MODESET)
