@@ -720,12 +720,13 @@ NTSTATUS A690DpuSolidFill(ULONG Color0, ULONG Color1, A690_LOG_FN Log)
     A690DpuWrite(mdp, 0x06000u + 0x08u, 0u);  /* src_xy */
     A690DpuWrite(mdp, 0x06000u + 0x3cu, Color1);
 
-    /* CTL_LAYER: the only plane has pstate->stage = DPU_STAGE_0 (==1), and
-     * dpu_hw_ctl_setup_blendstage writes mix = stage+1 = 2 into the SSPP's
-     * field (shift 0 for VIG0, shift 3 for VIG1) + BORDER_OUT bit24.
-     * LM0 stage1 <- VIG0, LM1 stage1 <- VIG1 */
-    A690DpuWrite(mdp, DPU_CTL_OFF + 0x000u, 0x01000002u);
-    A690DpuWrite(mdp, DPU_CTL_OFF + 0x004u, 0x01000010u);
+    /* CTL_LAYER: sc8280xp mixers have DPU_MIXER_SOURCESPLIT (PIPES_PER_STAGE=2),
+     * so Linux's dpu_hw_ctl_setup_blendstage puts BOTH pipes of the stage into
+     * the same mixercfg (mix = stage+1 = 2): VIG0 field shift 0, VIG1 field
+     * shift 3 -> 2 | (2<<3) = 0x12, plus BORDER_OUT bit24 -> 0x01000012.
+     * The same stage_cfg is written to both mixers' CTL_LAYER. */
+    A690DpuWrite(mdp, DPU_CTL_OFF + 0x000u, 0x01000012u);
+    A690DpuWrite(mdp, DPU_CTL_OFF + 0x004u, 0x01000012u);
     A690DpuWrite(mdp, DPU_CTL_OFF + 0x040u, 0u);
     A690DpuWrite(mdp, DPU_CTL_OFF + 0x044u, 0u);
     A690DpuWrite(mdp, DPU_CTL_OFF + 0x070u, 0u);
