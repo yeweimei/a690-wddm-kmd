@@ -7,7 +7,7 @@ Signature   = "$Windows NT$"
 Class       = Display
 ClassGuid   = {4d36e968-e325-11ce-bfc1-08002be10318}
 Provider    = %Provider%
-DriverVer   = 12/17/2026,0.0.0.3
+DriverVer   = 12/17/2026,0.0.0.4
 CatalogFile = a690kmd.cat
 PnpLockdown = 1
 
@@ -39,8 +39,9 @@ a690kmd.sys
 a690umd.dll
 
 [A690Kmd_AddReg]
-HKR,, UserModeDriverName,    %REG_MULTI_SZ%, %13%\a690umd.dll
-HKR,, UserModeDriverNameWow, %REG_MULTI_SZ%, %13%\a690umd.dll
+HKR,, UserModeDriverName,    %REG_MULTI_SZ%, %13%\a690umd.dll, %13%\a690umd.dll, %13%\a690umd.dll
+HKR,, UserModeDriverNameWow, %REG_MULTI_SZ%, %13%\a690umd.dll, %13%\a690umd.dll, %13%\a690umd.dll
+HKR,, InstalledDisplayDrivers, %REG_MULTI_SZ%, a690umd, a690umd, a690umd
 HKR,, HardwareInformation.AdapterString, %REG_BINARY%, 41,00,36,00,39,00,30,00,20,00,4b,00,4d,00,44,00,20,00,73,00,6b,00,65,00,6c,00,65,00,74,00,6f,00,6e,00,00,00
 HKR,, HardwareInformation.ChipType,   %REG_BINARY%, 41,00,36,00,39,00,30,00,00,00
 HKR,, HardwareInformation.MemorySize, %REG_DWORD%, 0
@@ -72,8 +73,9 @@ CopyFiles    = A690Kmd_Files
 AddReg       = A690Gpu_AddReg
 
 [A690Gpu_AddReg]
-HKR,, UserModeDriverName,    %REG_MULTI_SZ%, %13%\a690umd.dll
-HKR,, UserModeDriverNameWow, %REG_MULTI_SZ%, %13%\a690umd.dll
+HKR,, UserModeDriverName,    %REG_MULTI_SZ%, %13%\a690umd.dll, %13%\a690umd.dll, %13%\a690umd.dll
+HKR,, UserModeDriverNameWow, %REG_MULTI_SZ%, %13%\a690umd.dll, %13%\a690umd.dll, %13%\a690umd.dll
+HKR,, InstalledDisplayDrivers, %REG_MULTI_SZ%, a690umd, a690umd, a690umd
 HKR,, HardwareInformation.AdapterString, %REG_BINARY%, 41,00,36,00,39,00,30,00,20,00,4b,00,4d,00,44,00,20,00,73,00,6b,00,65,00,6c,00,65,00,74,00,6f,00,6e,00,00,00
 HKR,, HardwareInformation.ChipType,   %REG_BINARY%, 41,00,36,00,39,00,30,00,00,00
 HKR,, HardwareInformation.MemorySize, %REG_DWORD%, 0
