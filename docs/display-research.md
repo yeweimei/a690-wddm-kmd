@@ -514,3 +514,39 @@ PHY0 PLL（45 项）：`feedback_divider=0x4e`、`system_muxes=0xc0`、`cmode=0x
 - SSPP 扫描地址/stride（动态，未写）→ 需要 WDDM 显示 DDI（VidPN/CommitVidPn/SetVidPnSourceAddress）提供 framebuffer；
 - 面板 HX83121A 初始化命令（cmd mode）：现在面板可能仍停在低功耗/黑屏态；
 - 背光；以及真实的 DPU 层/混合配置（CTL_LAYER 等）——目前只复刻了 QCDX live 的 CTL/LM/INTF/DSC/PP/SSPP 静态字段。
+
+## 19. 画面调试（2026-12-18 02:0x–02:4x）：花屏 → CTL_LAYER → QCDX 真实层图（DMA3 multirect）
+
+用户观察：先「花屏」(左半竖条纹 / 右半纯青)，后「屏幕中央一条细线」。说明 DSI/DSC/INTF 时序链已通（花屏=DPU 在扫无效内存），
+但 CTL 层映射/混合没配好。
+
+### 19.1 SolidFill 尝试序列（未目视验证；用户睡着）
+- 0.0.0.30：VIG0/VIG1 solid fill + `CTL_LAYER=0x01000001/0x01000008`（字段值 1）→ 用户：中央一条细线。
+- 0.0.0.31：按 Linux `dpu_hw_ctl_setup_blendstage` 公式：plane 的 stage=`DPU_STAGE_0`（=1），写入字段值=mix=`stage+1`=2；
+  `CTL_LAYER=0x01000002 / 0x01000010`；加 LM blend stage1 `op=0x100, const_alpha=0xFF0000`；`src_xy=0`。
+- 0.0.0.32：sc8280xp LM 带 `DPU_MIXER_SOURCESPLIT`（PIPES_PER_STAGE=2）→ Linux 把两 pipe 放同一 stage_cfg，
+  两个 LM 都写 `CTL_LAYER=0x01000012`（2<<0 | 2<<3 | bit24）。
+
+### 19.2 回 QCDX 抓真实层图（关键）
+把 CTL_LAYER/layer_ext×4/fetch_pipe_active/LM blend/SSPP REC1 加入 dump 表（0.0.0.33/34），
+切回 QCDX（devcon update qcdx inf）→ ROOT 设备 `ProbeDpu=2`(ctl)/`8`(sspp) dump：
+- `ctl0.layer0 = ctl0.layer1 = 0x01000000`（仅 BORDER_OUT，无 layer 字段！）；
+  `layer_ext2_0 = layer_ext2_1 = 0x00200020`；`fetch_pipe_active = 0x08`（DMA3 的 fetch 位）；
+  `pipe_active=0`、`layer_active=0`。
+  → 0x00200020 解码：DMA3 的 `ctl_blend_config[SSPP_DMA3]={{2,4},{2,20}}` → mix 2 在 shift4(RECT0) + shift20(RECT1) → stage 1 的 RECT0/RECT1。
+- `lm0/lm1.blend0_op = 0x400`（BG_INV_ALPHA），`blend0_const_alpha = 0x00ff0000`。
+- `sspp7`（DMA3, 0x2a000）：rect0 `src_size/out_size=800x2560, src_xy/out_xy=0`；
+  REC1 `src_size 800x2560, src_xy 0x320, out_size 800x2560, out_xy 0x320`；`multirect=0x3`；
+  `src_format 0x800237FF`（UBWC ABGR8888）/ `unpack 0x03010002` / `op_mode 0x80000001`（BWC_EN）；
+  `ystride0=0x19001900`, `ystride1=0x00800080`, `ubwc_static_rec1=0x40000000`。
+- ⇒ **QCDX 的桌面图层是 DMA3 (sspp7) multirect**（RECT0=左半, RECT1=右半），不是 VIG0/VIG1（VIG0/1 的配置可能另有用途/遗留）。
+
+### 19.3 0.0.0.35/36：按 QCDX 真实层图做 solid fill
+- DMA3 rect0/rect1：`src_format |= bit22`(SOLID_FILL)、清 bits31:30(fetch_mode)、`op_mode &= ~1`(BWC_EN)、
+  SRC0/SRC2(rect0)与 SRC1/SRC3(rect1) 地址=0；`SRC_CONSTANT_COLOR(0x3c)=Color0`，`REC1(0x180)=Color1`。
+- CTL 还原 QCDX：`layer0/1=0x01000000`、`layer_ext2_0/1=0x00200020`、`fetch_pipe_active=0x08`；
+  LM blend `op=0x400`、`const_alpha=0xFF0000`。
+- flush：`pending = 0xC24200C0`（含 SSPP_DMA3 bit25）。
+- 0.0.0.36 颜色带 alpha：`0xFFFF0000`（左红）/ `0xFF0000FF`（右蓝）——Linux `_dpu_plane_color_fill`:
+  `(color & 0xFFFFFF) | (alpha << 24)`，fmt=ABGR8888。
+- 状态：ACPI GPU = a690kmd 0.0.0.36，BringUp=1/DpuFlush=1/SolidFill=1，PendingRevert=0。**屏幕结果待目视确认**。
