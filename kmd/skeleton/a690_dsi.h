@@ -27,3 +27,6 @@
 #define A690_DSI_PROG_FORCE  0x4u
 
 NTSTATUS A690DsiProgram(ULONG Flags, A690_LOG_FN Log);
+
+/* Read-only dump of DSI PHY (CMN + 5 lanes + PLL) for both instances. */
+NTSTATUS A690DsiDumpPhy(A690_LOG_FN Log);

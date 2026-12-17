@@ -314,3 +314,137 @@ out:
         MmUnmapIoSpace((PVOID)dsi0, A690_DSI_SIZE);
     return ok ? STATUS_SUCCESS : STATUS_UNSUCCESSFUL;
 }
+
+
+/* ---------------- DSI PHY (5nm, 7nm-style blocks) live dump ---------------- */
+/* PHY bases (sc8280xp.dtsi): phy 0xAE94400/0xAE96400 (+0x400 from DSI),
+ * lane array 0xAE94600/0xAE96600 (+0x600), PLL 0xAE94900/0xAE96900 (+0x900).
+ * Lane array: 5 lanes, stride 0x80 (dsi_phy_7nm.xml: LN array offset 0). */
+
+typedef struct _A690_PHY_REG {
+    ULONG Off;
+    const char *Name;
+} A690_PHY_REG;
+
+static const A690_PHY_REG g_A690PhyCmnRegs[] = {
+    { 0x000u, "rev_id0" }, { 0x004u, "rev_id1" }, { 0x008u, "rev_id2" },
+    { 0x00cu, "rev_id3" }, { 0x010u, "clk_cfg0" }, { 0x014u, "clk_cfg1" },
+    { 0x018u, "glbl_ctrl" }, { 0x01cu, "rbuf_ctrl" }, { 0x020u, "vreg_ctrl_0" },
+    { 0x024u, "ctrl_0" }, { 0x028u, "ctrl_1" }, { 0x02cu, "ctrl_2" },
+    { 0x030u, "ctrl_3" }, { 0x034u, "lane_cfg0" }, { 0x038u, "lane_cfg1" },
+    { 0x03cu, "pll_cntrl" }, { 0x040u, "dphy_sot" },
+    { 0x0a0u, "lane_ctrl0" }, { 0x0a4u, "lane_ctrl1" },
+    { 0x0a8u, "lane_ctrl2" }, { 0x0acu, "lane_ctrl3" },
+    { 0x0b0u, "lane_ctrl4" },
+    { 0x0b4u, "timing_0" }, { 0x0b8u, "timing_1" }, { 0x0bcu, "timing_2" },
+    { 0x0c0u, "timing_3" }, { 0x0c4u, "timing_4" }, { 0x0c8u, "timing_5" },
+    { 0x0ccu, "timing_6" }, { 0x0d0u, "timing_7" }, { 0x0d4u, "timing_8" },
+    { 0x0d8u, "timing_9" }, { 0x0dcu, "timing_10" }, { 0x0e0u, "timing_11" },
+    { 0x0e4u, "timing_12" }, { 0x0e8u, "timing_13" },
+    { 0x0ecu, "hstx_str_0" }, { 0x0f0u, "hstx_str_1" },
+    { 0x0f4u, "rescode_top" }, { 0x0f8u, "rescode_bot" },
+    { 0x0fcu, "rescode_mid" }, { 0x100u, "lptx_str" },
+    { 0x104u, "pemph_0" }, { 0x108u, "pemph_1" }, { 0x10cu, "str_swi_sel" },
+    { 0x110u, "vreg_ctrl_1" }, { 0x114u, "ctrl_4" }, { 0x128u, "spare4" },
+    { 0x140u, "phy_status" }, { 0x148u, "lane_status0" },
+    { 0x14cu, "lane_status1" }, { 0x1acu, "spare10" }, { 0x1b0u, "ctrl_5" },
+};
+
+static const A690_PHY_REG g_A690PhyLaneRegs[] = {
+    { 0x00u, "cfg0" }, { 0x04u, "cfg1" }, { 0x08u, "cfg2" },
+    { 0x0cu, "test_datapath" }, { 0x10u, "pin_swap" },
+    { 0x14u, "lprx_ctrl" }, { 0x18u, "tx_dctrl" },
+};
+
+static const A690_PHY_REG g_A690PhyPllRegs[] = {
+    { 0x000u, "analog_ctrl_one" }, { 0x004u, "analog_ctrl_two" },
+    { 0x008u, "int_loop_settings" }, { 0x00cu, "int_loop_settings_two" },
+    { 0x010u, "analog_ctrl_three" }, { 0x014u, "analog_ctrl_four" },
+    { 0x018u, "analog_ctrl_five" }, { 0x01cu, "int_loop_ctrl" },
+    { 0x020u, "dsm_divider" }, { 0x024u, "feedback_divider" },
+    { 0x028u, "system_muxes" }, { 0x02cu, "freq_update_overrides" },
+    { 0x030u, "cmode" }, { 0x034u, "psm_ctrl" }, { 0x038u, "rsm_ctrl" },
+    { 0x03cu, "vco_tune_map" }, { 0x040u, "pll_cntrl" },
+    { 0x044u, "calibration_settings" }, { 0x050u, "band_sel_cal_settings" },
+    { 0x054u, "band_sel_min" }, { 0x058u, "band_sel_max" },
+    { 0x068u, "band_sel_cal_settings_three" }, { 0x090u, "pfilt" },
+    { 0x094u, "ifilt" }, { 0x098u, "pll_gain" }, { 0x0a4u, "lockdet" },
+    { 0x0a8u, "outdiv" }, { 0x0acu, "fastlock_control" },
+    { 0x0b8u, "core_override" }, { 0x0bcu, "core_input_override" },
+    { 0x0c0u, "rate_change" }, { 0x0c4u, "pll_digital_timers" },
+    { 0x0c8u, "pll_digital_timers_two" }, { 0x0ccu, "decimal_div_start" },
+    { 0x0dcu, "dec_frac_muxes" }, { 0x0e0u, "decimal_div_start_1" },
+    { 0x0e4u, "frac_div_start_low_1" }, { 0x0e8u, "frac_div_start_mid_1" },
+    { 0x0ecu, "frac_div_start_high_1" }, { 0x100u, "mash_control" },
+    { 0x150u, "ssc_control" }, { 0x154u, "pll_outdiv_rate" },
+    { 0x158u, "pll_lockdet_rate_1" }, { 0x15cu, "pll_lockdet_rate_2" },
+    { 0x160u, "pll_prop_gain_rate_1" }, { 0x164u, "pll_prop_gain_rate_2" },
+    { 0x168u, "pll_band_sel_rate_1" }, { 0x16cu, "pll_band_sel_rate_2" },
+    { 0x170u, "pll_int_gain_ifilt_band_1" },
+    { 0x174u, "pll_int_gain_ifilt_band_2" },
+    { 0x178u, "pll_fl_int_gain_pfilt_band_1" },
+    { 0x17cu, "pll_fl_int_gain_pfilt_band_2" },
+    { 0x180u, "pll_fastlock_en_band" }, { 0x190u, "pll_lock_override" },
+    { 0x194u, "pll_lock_delay" }, { 0x19cu, "clock_inverters" },
+    { 0x1a4u, "bias_control_1" }, { 0x1a8u, "bias_control_2" },
+    { 0x1b0u, "common_status_one" }, { 0x1b4u, "common_status_two" },
+    { 0x1b8u, "band_sel_cal" }, { 0x1d0u, "pll_misc_config" },
+    { 0x1d4u, "fll_config" },
+};
+
+NTSTATUS A690DsiDumpPhy(A690_LOG_FN Log)
+{
+    PHYSICAL_ADDRESS pa;
+    volatile UCHAR *dsi0 = NULL, *dsi1 = NULL;
+    volatile UCHAR *base[2];
+    ULONG inst, k, i;
+    char nm[64];
+
+    if (!Log)
+        return STATUS_INVALID_PARAMETER;
+
+    pa.QuadPart = A690_DSI0_PA;
+    dsi0 = (volatile UCHAR *)MmMapIoSpaceEx(pa, A690_DSI_SIZE,
+                                            PAGE_READWRITE | PAGE_NOCACHE);
+    pa.QuadPart = A690_DSI1_PA;
+    dsi1 = (volatile UCHAR *)MmMapIoSpaceEx(pa, A690_DSI_SIZE,
+                                            PAGE_READWRITE | PAGE_NOCACHE);
+    if (!dsi0 || !dsi1) {
+        Log("phy dump map failed", (ULONG_PTR)(dsi0 != NULL),
+            (ULONG_PTR)(dsi1 != NULL));
+        goto out;
+    }
+    base[0] = dsi0;
+    base[1] = dsi1;
+
+    for (inst = 0; inst < 2; inst++) {
+        volatile UCHAR *b = base[inst];
+
+        for (k = 0; k < A690_ARRAY_SIZE(g_A690PhyCmnRegs); k++) {
+            RtlStringCbPrintfA(nm, sizeof(nm), "phy%u.%s", inst,
+                               g_A690PhyCmnRegs[k].Name);
+            Log(nm, A690DsiRead(b, 0x400u + g_A690PhyCmnRegs[k].Off), 0);
+        }
+        for (i = 0; i < 5; i++) {
+            for (k = 0; k < A690_ARRAY_SIZE(g_A690PhyLaneRegs); k++) {
+                RtlStringCbPrintfA(nm, sizeof(nm), "phy%u.lane%u.%s", inst,
+                                   i, g_A690PhyLaneRegs[k].Name);
+                Log(nm, A690DsiRead(b, 0x600u + i * 0x80u +
+                                        g_A690PhyLaneRegs[k].Off), 0);
+            }
+        }
+        for (k = 0; k < A690_ARRAY_SIZE(g_A690PhyPllRegs); k++) {
+            RtlStringCbPrintfA(nm, sizeof(nm), "phy%u.pll.%s", inst,
+                               g_A690PhyPllRegs[k].Name);
+            Log(nm, A690DsiRead(b, 0x900u + g_A690PhyPllRegs[k].Off), 0);
+        }
+    }
+    Log("phy dump done", 1, 0);
+
+out:
+    if (dsi1)
+        MmUnmapIoSpace((PVOID)dsi1, A690_DSI_SIZE);
+    if (dsi0)
+        MmUnmapIoSpace((PVOID)dsi0, A690_DSI_SIZE);
+    return STATUS_SUCCESS;
+}

@@ -1419,6 +1419,8 @@ static VOID A690ProbeDpu(VOID)
      * 6 = write plan (no flush), 7 = write plan + CTL flush/start */
     if (probe == 8)
         A690DpuDumpSspp(A690Log2);
+    else if (probe == 12)
+        A690DsiDumpPhy(A690Log2);
     else if (probe == 10)
         A690DsiProgram(0, A690Log2);
     else if (probe == 11)
