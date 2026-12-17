@@ -415,3 +415,67 @@
 - 两个未被识别的 QueryInterface GUID（dxgkrnl 内）：`7d1788d3-92db-4e8b-8e85-6cc56d87f1cc`、`94bb3993-c6c3-4da7-8949-a1138232e759`（未在 WDK 头里找到定义）。
 - 下一步：逆向 dxgkrnl 里 DpiFdoCreateRelatedObjects 的实现（需要判定它依赖哪个 DDI/接口返回 NOT_SUPPORTED），
   或继续对照 elish 的 display 实现（它还没被问到的 VidPN DDI 之后才走到）。
+
+## 2026-12-17 10:4x–11:0x：Ghidra 逆向 dxgkrnl —— DpiFdoCreateRelatedObjects 调用树（突破）
+
+工具链：Ghidra 12.2 headless + 公共 PDB（`dxgkrnl.pdb`，签名 `537A440957D8BF494E59D47D5ADD96D51`）。
+**关键**：把 PDB 放到 `/tmp/dxgkrnl.pdb`（与二进制同目录同名）后，Ghidra 的 PdbUniversalAnalyzer 自动应用符号——
+除了 457 个公共符号，还应用了大量 C++ 修饰符号（Dpi*/Dmm*/MONITOR_MGR/ADAPTER_DISPLAY 等），足以导航。
+
+### 定位到的真实函数地址（VA，ImageBase=0x140000000）
+- `DpiFdoStartAdapter` = 0x1402cf118（主流程，失败时按 SVar46 记 reason）
+- `DpiFdoCreateRelatedObjects` = 0x1402c4130（reason 11 对应的函数）
+- `DpiFdoEnumChildDevices` = 0x1402c7e88（reason 15，调 QueryChildRelations / CreateChildDescriptor / AcpiExposeInfo）
+- `DpiFdoInvalidateChildRelations` = 0x1403f28d0
+- `DpiQueryIntegratedDescriptorWrapper` = 0x14006fcd0
+- `DpiFdoQueryAdapterInfoIntegratedDisplay` = 0x1402cd8b0（QAI type=0x11=17 INTEGRATED_DISPLAY_DESCRIPTOR）
+- `DpiFdoQueryAdapterInfoIntegratedDisplay2` = 0x1402cdb70（QAI type=0x17=23 INTEGRATED_DISPLAY_DESCRIPTOR2 + type=0x14=20 DISPLAYID）
+- `DpiGdoCreateGdiObjects` = 0x1402e7e30；`DpiGdoSetupGdiParameters` = 0x1402e8848（纯注册表 \Control\Video\）
+- `DmmInitializeAdapter` = 0x1402f0400（失败返回 DAT_1402f0790=0xC01E0335）
+- `DpiDxgkDdiDisplayDetectControl` = 0x1402e3810；`DpiFdoHandleDisplayDetectControl` = 0x14006ef78
+- `DpiPdoIsChildConnected` = 0x1402e6c98（内部调 DpiDxgkDdiQueryChildStatus = 我们的 QueryChildStatus）
+
+### DpiFdoStartAdapter 中 reason 11 的确切位置
+反编译确认：
+```
+auVar52 = DpiFdoCreateRelatedObjects(param_1, NumVidPnTargets, ...);
+if (auVar52._0_4_ < 0) { WdLogSingleEntry1(2, ret); WdLogGlobalForLineNumber=0x4127; SVar46 = 0xb; }
+```
+即 reason 11 = `DpiFdoCreateRelatedObjects` 返回负数。
+
+### DpiFdoCreateRelatedObjects 内部结构（4 个可能失败点）
+1. 若 `(FDO+0xfc9 >>2 &1)`（集成面板 bit）→ `DpiQueryIntegratedDescriptorWrapper`
+   → 仅在 child 声明了 integrated descriptor size 时才调 `DpiFdoQueryAdapterInfoIntegratedDisplay(2)`
+   → 会调 KMD QueryAdapterInfo(type 17/23/20)。**我们 WDDM3.0 版本号 >0x960，走 Display2（type 23+20）。**
+2. `DpiFdoInvalidateChildRelations(fdo, 6, ...)` —— **其返回值直接透传到 reason 11**
+   → `DpiDxgkDdiDisplayDetectControl`：若 KMD 注册了 DisplayDetectControl DDI(bit3=1) 调我们的 DDI；
+     否则(bit3=0)走 `DpiFdoHandleDisplayDetectControl`
+   → type=0x2000000 分支循环 `DpiPdoIsChildConnected` → `DpiDxgkDdiQueryChildStatus`（我们的 QueryChildStatus）
+3. 若 display-capable(FDO+0xfc8 bit0)：`DmmInitializeAdapter`（内部，可能调 VIDPN RecommendFunctionalVidPn）
+4. `DpiGdoCreateGdiObjects` → 纯内核对象创建(\Device\Video0, \DosDevices\DISPLAY1, 设备接口) + `DpiGdoSetupGdiParameters`(纯注册表)
+
+### 决定性否定发现
+- **整个 dxgkrnl.sys 中没有任何 `0xC00000BB`(STATUS_NOT_SUPPORTED) 立即数**（Ghidra 全局 FindImmGlobal = 0 站点）。
+  → NOT_SUPPORTED 不是 dxgkrnl 硬编码 return，而是从被调函数/KMD DDI 透传，或存在 DAT_xxx 全局里。
+- 各候选返回点 DAT 常量实测值：
+  - `DAT_1402f0790`(DmmInitializeAdapter 失败) = 0xC01E0335（非 NOT_SUPPORTED）
+  - `DAT_14006f400`(HandleDisplayDetectControl 无效类型) = 0xC000000D INVALID_PARAMETER
+  - `DAT_14006f408/0x40c` = 0x401E043C / 0x401E042F（STATUS_GRAPHICS 信息码，正数）
+  - `DAT_14006f410` = 0xC000009A INSUFFICIENT_RESOURCES
+  - `DAT_1402cdb60` = 0xC000009A；`DAT_1402d0de0` = 0xC0000059；`DAT_1402d0e14` = 0xC01E0320
+- `DpiGdoSetupGdiParameters` 只做注册表操作，不调 KMD DDI。
+- `DpiFdoHandleDisplayDetectControl` 的 0x2000000 分支：仅当 QueryChildStatus 返回负数才走失败路径。
+  我们 QueryChildStatus 恒返回 SUCCESS → 不产生负数。
+
+### 当前最强假设（待验证）
+reason 11 的 NOT_SUPPORTED 来自 `DpiFdoInvalidateChildRelations` 透传的 DisplayDetectControl 路径，
+但我们的 QueryChildStatus 恒 SUCCESS，所以**要么**失败在更靠前的集成面板分支（QAI 17/23，若我们的日志没覆盖到），
+**要么** `DpiFdoCreateRelatedObjects` 之外的并行失败。注意：`DpiFdoEnumChildDevices`(reason 15) 已成功，
+说明 QueryChildRelations/QueryDeviceDescriptor/CreateChildDescriptor 都过了。
+
+### 下一步（决定性实验）
+- 方案 A：注册 `DisplayDetectControl` DDI，让 `DpiDxgkDdiDisplayDetectControl` bit3=1 直接调我们的 DDI 并返回 SUCCESS，
+  切断 `DpiFdoHandleDisplayDetectControl` 复杂内部路径。
+- 方案 B：确认集成面板 bit(FDO+0xfc9 bit2)是否置位；若置位，应答 QAI 17/23(INTEGRATED_DISPLAY_DESCRIPTOR/2)，
+  当前我们 KMD 未处理 type 17/23（会 NOT_SUPPORTED）。
+- 方案 C：给 QueryAdapterInfo 未识别类型的默认分支也加一条日志，确认是否真没被问到 type 17/23。
