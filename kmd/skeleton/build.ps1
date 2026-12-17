@@ -290,10 +290,13 @@ $umdObj = Join-Path $objDir 'a690umd.obj'
 $umdRes = Join-Path $objDir 'a690umd.res'
 
 $sdkUmLibArm64 = ''
-$umdLibCandidates = @(
-    (Join-Path ${env:ProgramFiles(x86)} "Windows Kits\10\Lib\$KitVersion\um\arm64"),
-    (Join-Path ${env:WindowsSdkDir} "Lib\$KitVersion\um\arm64")
-)
+$umdLibCandidates = @()
+if (${env:ProgramFiles(x86)}) {
+    $umdLibCandidates += (Join-Path ${env:ProgramFiles(x86)} "Windows Kits\10\Lib\$KitVersion\um\arm64")
+}
+if ($env:WindowsSdkDir) {
+    $umdLibCandidates += (Join-Path $env:WindowsSdkDir "Lib\$KitVersion\um\arm64")
+}
 foreach ($cand in $umdLibCandidates) {
     if ($cand -and (Test-Path -LiteralPath (Join-Path $cand 'kernel32.lib'))) { $sdkUmLibArm64 = $cand; break }
 }
