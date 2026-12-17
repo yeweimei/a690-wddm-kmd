@@ -661,3 +661,31 @@ NTSTATUS A690DpuDumpSspp(A690_LOG_FN Log)
     MmUnmapIoSpace((PVOID)mdp, A690_MDP_SIZE);
     return STATUS_SUCCESS;
 }
+
+
+NTSTATUS A690DpuFlushStart(ULONG SsppFlush, A690_LOG_FN Log)
+{
+    PHYSICAL_ADDRESS pa;
+    volatile UCHAR *mdp = NULL;
+    A690_DPU_CTX ctx;
+
+    if (!Log)
+        return STATUS_INVALID_PARAMETER;
+
+    pa.QuadPart = A690_MDP_PA;
+    mdp = (volatile UCHAR *)MmMapIoSpaceEx(pa, A690_MDP_SIZE,
+                                           PAGE_READWRITE | PAGE_NOCACHE);
+    if (!mdp) {
+        Log("dpu flush map failed", 0, 0);
+        return STATUS_UNSUCCESSFUL;
+    }
+
+    RtlZeroMemory(&ctx, sizeof(ctx));
+    ctx.Mdp = mdp;
+    ctx.Log = Log;
+    ctx.Write = TRUE;
+    Log("dpu flush req", SsppFlush, 0);
+    A690DpuFlush(&ctx, SsppFlush);
+    MmUnmapIoSpace((PVOID)mdp, A690_MDP_SIZE);
+    return STATUS_SUCCESS;
+}

@@ -1579,6 +1579,10 @@ static NTSTATUS APIENTRY A690StartDevice(PVOID ctx, PDXGK_START_INFO start,
             A690Log2("bringup skipped (trial limit)", a->TrialAttempt, 0);
         } else {
             (VOID)A690DisplayBringUp(TRUE, A690Log2);
+            if (A690ParamGetDword(L"DpuFlush", 0) == 1) {
+                /* VIG0+VIG1 flush bits (CTL_FLUSH bit0/bit1) */
+                (VOID)A690DpuFlushStart(0x3u, A690Log2);
+            }
         }
     }
     A690Log2("StartDevice done", a->StartInfo.AdapterLuid.LowPart, 0);

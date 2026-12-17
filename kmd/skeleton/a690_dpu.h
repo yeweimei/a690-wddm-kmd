@@ -32,3 +32,7 @@ NTSTATUS A690DpuProgram(ULONG Flags, A690_LOG_FN Log);
 
 /* Read-only dump of the 8 SSPP blocks (live QCDX state) for reverse engineering. */
 NTSTATUS A690DpuDumpSspp(A690_LOG_FN Log);
+
+/* Trigger CTL flush + start (video pipeline kick). SsppFlush = CTL_FLUSH
+ * bits for the source pipes in use (VIG0|VIG1 = 0x3). */
+NTSTATUS A690DpuFlushStart(ULONG SsppFlush, A690_LOG_FN Log);
