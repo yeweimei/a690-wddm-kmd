@@ -360,3 +360,19 @@
   无 CreateAllocation）；屏幕黑（自研 KMD 无显示输出，预期）。怀疑：IOMMU caps 促使 dxgkrnl 建/挂域时撞上
   之前见过的 OBJECT_IN_USE，或 WDDM3.0 还缺某个必需项。
 - 下一步候选：临时把 IOMMU caps 归零验证是否 IOMMU attach 导致 post-start 失败；给更多 DDI 加日志。
+
+## 2026-12-17 09:4x–10:0x：GPU post-start 失败根因 = PostDeviceIsRenderOnly
+
+- 恢复 IOMMU caps（revert 103ff06）后在 ROOT 测试设备（WDDM3.0）验证：整套 QAI
+  （WDDMDEVICECAPS=0x3000、PHYSICAL_MEMORY_CAPS、IOMMU_CAPS=5、FRAMEBUFFERSAVESIZE、HARDWARERESERVEDRANGES、
+  GPUVERSION、PAGINGPROCESSGPUVASIZE=1024MB）都通过，ROOT\DISPLAY\0000 / 0001 OK、无失败事件。
+  → caps 应答本身没问题，WDDM3.0 在根设备上是好的。
+- 真实 GPU 设备的失败原因在 `Microsoft-Windows-DxgKrnl-Admin` 事件 549：
+  - VendorId 0x4D4F4351 (QCOM)，Status 3223191556 = **0xC01E0004 STATUS_GRAPHICS_INVALID_DRIVER_MODEL**
+    ("driver stack doesn't match the expected driver model")，
+    FailureReason = 20 = **StartAdapter_PostDeviceIsRenderOnly**。
+  - 相同驱动在 ROOT 设备上不报此错 → 差别在于 GPU 是**主显示适配器**（接面板），dxgkrnl 不接受 render-only
+    （StartDevice 返回 NumberOfVideoPresentSources=0、NumberOfChildren=0）作为它的 driver model。
+- 结论：B 路线（把 GPU 切给自研 KMD）要继续，就必须让适配器至少具备"显示能力"的口径
+  （sources>=1、children>=1、display DDIs / VidPN），即进入 Phase 3 显示 bring-up 的范畴；
+  纯 render-only 的骨架只能用于 ROOT 测试设备。
