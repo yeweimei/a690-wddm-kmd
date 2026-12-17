@@ -236,3 +236,45 @@ LM0/LM1 → PP0/PP1 → INTF1/INTF2（INTF_MUX: intf1=0x000f0000→PP0, intf2=0x
 - DPU 子块初始化代码（CTL_TOP/active 位、INTF 时序、LM、DSC 1.2、PP 绑定、SSPP、flush）
 - DSI 控制器 + PHY（stage C），面板时序/初始化命令（HX83121A）
 - 最后才是接管 ACPI GPU 设备（替掉 QCDX，需保留回滚）
+
+## 10. B 阶段实现（2）：DPU 子块初始化/计划校验 `a690_dpu.c`
+
+新增 `kmd/skeleton/a690_dpu.c/.h`：`A690DpuProgram(Flags, Log)`，按 Linux `dpu_hw_intf.c / dpu_hw_lm.c /
+dpu_hw_dsc_1_2.c / dpu_hw_ctl.c / dpu_hw_pingpong.c` 的公式，从模式参数算出 CTL/LM/INTF/DSC/PP 的寄存器计划值，
+和 QCDX 活配置逐寄存器比对。
+`Flags`: `0`=只读校验；`WRITE`(1)=写不一致项；`FLUSH`(2)=末尾执行 CTL flush/start（未测）；`FORCE`(4)=即使相等也写。
+KMD 里：`ProbeDpu=5` verify，`6` FORCE write（不 flush），`>=7` 电源 apply + FORCE|WRITE|FLUSH。
+
+### 10.1 模式参数（每接口/每 DSC 的压缩流时序）
+`width=267（ceil(800×8bpp/24bpp)） height=2560 htotal=407(hspw 40/hbp 40/hfp 60) vtotal=5472(vspw 4/vbp 18/vfp 2890)`
+`PictureWidth=800 PictureHeight=2560 DceBytesPerLine=800 WideBus=1 Compression=1`
+
+### 10.2 实测结果（2026-12-17 23:5x，测试机，QCDX 仍运显示）
+- `ProbeDpu=5`（首轮）：112 命中 / 3 不一致，全是**动态**寄存器：
+  `top.intr_en`（live 0x04000000，之前快照 0x0c000000 → intf1 underrun/vsync IRQ 运行时开关），
+  `dsc0c/dsc1c.clk_ctrl`（live 0，之前快照 0xc0000000）。改成仅记录（info）后：
+  **113/113 全部命中，differ=0**。
+- `ProbeDpu=6`（FORCE 写全量计划值，值相同、不 flush）：**113 次写入全部 readback ok，bad=0**；
+  再跑 `ProbeDpu=5` 仍 113/113 命中。显示设备状态 OK，boot 时间未变（无崩溃）。
+- 学到的/确认的：
+  - `INTF_DISPLAY_DATA_HCTL=0x00d50050` → data_width=134=ceil(800/6)：widebus+DSC 压缩下 `dce_bytes_per_line=800` 的 /6 公式正确。
+  - `INTF_CONFIG=0x00800000`（QCDX 固定 bit23，含义未知）；`CONFIG2=0x1111`（widebus bit0 + data_hctl bit4 + DCE compress bit12 + 观测 bit8）。
+  - `INTF_MUX = 0x000f0000 | pp_index`（intf1→PP0，intf2→PP1）；`PANEL_FORMAT=0x2100`（RGB888 8bpc）。
+  - LM0/LM1 `OP_MODE=0x2 / 0x80000002`（bit31=SPLIT_LEFT_RIGHT），`OUT_SIZE=0x0a000320`。
+  - `DSC_CMN_MAIN_CNF (0x80000+0)=0x80` → `(slice_count & 3)<<7` = 1 → **每个 DSC 编码器 slice_count=1**。
+  - DSC ctl：`DSC_CTL=0`(→PP0) / `1`(→PP1)；`DSC_CFG=0x801`；`DATA_IN_SWAP=0x2c688`（vendor 专有，mainline 不写）。
+  - CTL0: `TOP=0xf0000000` `DSC_ACTIVE=3` `INTF_ACTIVE=6` `INTF_MASTER=2`。
+  - QCDX 的 `PP_DSC_MODE`(0xa0)=0，而 mainline `dpu_hw_pp_dsc_enable` 写 1（DPU 8.0 差异，D 阶段再查）。
+  - QCDX 的 `CTL_LAYER_ACTIVE`/`CTL_PIPE_ACTIVE`=0（mainline 会写，暂时只做零值校验）。
+
+### 10.3 未决/待核对
+- `DSC_SLICE_SIZE=0x00140320` 解为 slice_width=800、slice_height=0x14=20（语义待查；`CMN_MAIN_CNF=0x80` 说明是单 slice）。
+- `INTF_CONFIG bit23`、`CONFIG2 bit8` 含义未知（记为观测常量）。
+- `INTF_FRAME_LINE_COUNT_EN` live=0 vs mainline 写 3（未纳入比对）。
+- PP DSC_MODE 差异（见上）。
+- CTL flush/start 序列（`A690DpuFlush`）已实现未实测（`ProbeDpu>=7` 会在接管设备后用）。
+- SSPP（source pipe）初始化尚未写：等 E 阶段的扫描格式定下来。
+
+### 10.4 下一步
+- SSPP（VIG/DMA）初始配置 + `A690DpuFlush` 实测（仅在接管设备或确认安全后）
+- DSI 控制器 + 5nm PHY（stage C）；面板 Himax HX83121A 初始化命令/时序来源
