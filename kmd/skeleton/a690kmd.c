@@ -1447,6 +1447,7 @@ static NTSTATUS APIENTRY A690RecommendVidPnTopology(HANDLE hAdapter,
 static NTSTATUS APIENTRY A690GetScanLine(HANDLE hAdapter, DXGKARG_GETSCANLINE *p)
 {
     UNREFERENCED_PARAMETER(hAdapter);
+    A690Log2("GetScanLine target", p->VidPnTargetId, 0);
     p->InVerticalBlank = FALSE;
     p->ScanLine = 0;
     return STATUS_SUCCESS;
@@ -1465,7 +1466,7 @@ static NTSTATUS APIENTRY A690SetPointerPosition(HANDLE hAdapter,
                                                 const DXGKARG_SETPOINTERPOSITION *p)
 {
     UNREFERENCED_PARAMETER(hAdapter);
-    UNREFERENCED_PARAMETER(p);
+    A690Log2("SetPointerPosition", p->VidPnSourceId, 0);
     return STATUS_SUCCESS;
 }
 
@@ -1473,7 +1474,7 @@ static NTSTATUS APIENTRY A690SetPointerShape(HANDLE hAdapter,
                                              const DXGKARG_SETPOINTERSHAPE *p)
 {
     UNREFERENCED_PARAMETER(hAdapter);
-    UNREFERENCED_PARAMETER(p);
+    A690Log2("SetPointerShape", p ? (ULONG_PTR)p->Width : 0, 0);
     return STATUS_SUCCESS;
 }
 
@@ -1490,9 +1491,8 @@ static NTSTATUS APIENTRY A690SetPowerState(PVOID ctx, ULONG uid,
                                            POWER_ACTION action)
 {
     UNREFERENCED_PARAMETER(ctx);
-    UNREFERENCED_PARAMETER(uid);
-    UNREFERENCED_PARAMETER(state);
     UNREFERENCED_PARAMETER(action);
+    A690Log2("SetPowerState uid/state", uid, state);
     return STATUS_SUCCESS;
 }
 
@@ -1501,9 +1501,8 @@ static NTSTATUS APIENTRY A690NotifyAcpiEvent(PVOID ctx, DXGK_EVENT_TYPE type,
                                              PULONG req)
 {
     UNREFERENCED_PARAMETER(ctx);
-    UNREFERENCED_PARAMETER(type);
-    UNREFERENCED_PARAMETER(event);
     UNREFERENCED_PARAMETER(arg);
+    A690Log2("NotifyAcpiEvent type/event", type, event);
     if (req)
         *req = 0;
     return STATUS_SUCCESS;
@@ -2052,6 +2051,7 @@ static NTSTATUS APIENTRY A690RestartFromTimeout(HANDLE hAdapter)
 static NTSTATUS APIENTRY A690Escape(HANDLE hAdapter, const DXGKARG_ESCAPE *a)
 {
     UNREFERENCED_PARAMETER(hAdapter);
+    A690Log2("Escape code", a ? a->Flags.Value : 0, 0);
     UNREFERENCED_PARAMETER(a);
     return STATUS_NOT_SUPPORTED;
 }
