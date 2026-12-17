@@ -74,6 +74,26 @@ static VOID A690TestSetDword(PWSTR name, ULONG v)
     (VOID)RtlWriteRegistryValue(RTL_REGISTRY_ABSOLUTE, A690_TEST_KEY, name,
                                 REG_DWORD, &v, sizeof(v));
 }
+
+/* driver Parameters key (HKLM\SYSTEM\CurrentControlSet\Services\a690kmd\Parameters) */
+#define A690_PARAMS_KEY L"\\Registry\\Machine\\SYSTEM\\CurrentControlSet\\Services\\a690kmd\\Parameters"
+
+static ULONG A690ParamGetDword(PWSTR name, ULONG def)
+{
+    RTL_QUERY_REGISTRY_TABLE q[2];
+    ULONG v = def;
+
+    RtlZeroMemory(q, sizeof(q));
+    q[0].Flags = RTL_QUERY_REGISTRY_DIRECT | RTL_QUERY_REGISTRY_TYPECHECK;
+    q[0].Name = name;
+    q[0].EntryContext = &v;
+    q[0].DefaultType = (REG_DWORD << RTL_QUERY_REGISTRY_TYPECHECK_SHIFT) | REG_NONE;
+    q[0].DefaultLength = sizeof(v);
+    if (!NT_SUCCESS(RtlQueryRegistryValues(RTL_REGISTRY_ABSOLUTE, A690_PARAMS_KEY,
+                                           q, NULL, NULL)))
+        return def;
+    return v;
+}
 #define A690_NODE_COUNT 1u
 #define A690_APERTURE_ID 1u
 #define A690_APERTURE_SIZE (512u * 1024u * 1024u)
@@ -1551,6 +1571,16 @@ static NTSTATUS APIENTRY A690StartDevice(PVOID ctx, PDXGK_START_INFO start,
     A690MaybeIommuProbe();
     A690MaybeIommuAttachProbe();
     A690MaybeIommuExProbe();
+
+    /* Real display bring-up when explicitly enabled (trial mode):
+     * Parameters\BringUp=1. Skipped when trial attempts were exhausted. */
+    if (A690ParamGetDword(L"BringUp", 0) == 1) {
+        if (a->TrialSkip) {
+            A690Log2("bringup skipped (trial limit)", a->TrialAttempt, 0);
+        } else {
+            (VOID)A690DisplayBringUp(TRUE, A690Log2);
+        }
+    }
     A690Log2("StartDevice done", a->StartInfo.AdapterLuid.LowPart, 0);
     if (A690TestGetDword(L"PendingRevert", 0) == 1) {
         A690TestSetDword(L"BootOk", 1);
