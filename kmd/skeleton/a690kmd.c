@@ -1128,6 +1128,19 @@ static const A690_REG_ENTRY g_A690DispccRegs[] = {
     { 0x1000, "pll1_mode" }, { 0x1004, "pll1_l" }, { 0x100c, "pll1_user" },
     { 0x1030, "pll1_status" }, { 0x1038, "pll1_opmode" },
     { 0xa000, "int2_gdscr" },
+    /* DSI clocks: byte0/1(+intf), pclk0/1, esc0/1 */
+    { 0x2004, "pclk0_cbcr" }, { 0x2008, "pclk1_cbcr" },
+    { 0x2044, "byte0_cbcr" }, { 0x2048, "byte0_intf_cbcr" },
+    { 0x204c, "byte1_cbcr" }, { 0x2050, "byte1_intf_cbcr" },
+    { 0x2054, "esc0_cbcr" }, { 0x2058, "esc1_cbcr" },
+    { 0x20c4, "pclk0_rcg_cmd" }, { 0x20c8, "pclk0_rcg_cfg" },
+    { 0x20cc, "pclk0_rcg_m" }, { 0x20d0, "pclk0_rcg_n" },
+    { 0x20dc, "pclk1_rcg_cmd" }, { 0x20e0, "pclk1_rcg_cfg" },
+    { 0x213c, "byte0_rcg_cmd" }, { 0x2140, "byte0_rcg_cfg" },
+    { 0x2154, "byte0_div" }, { 0x2158, "byte1_rcg_cmd" },
+    { 0x215c, "byte1_rcg_cfg" }, { 0x2170, "byte1_div" },
+    { 0x2174, "esc0_rcg_cmd" }, { 0x2178, "esc0_rcg_cfg" },
+    { 0x218c, "esc1_rcg_cmd" }, { 0x2190, "esc1_rcg_cfg" },
 };
 
 static const A690_REG_ENTRY g_A690GccDispRegs[] = {
