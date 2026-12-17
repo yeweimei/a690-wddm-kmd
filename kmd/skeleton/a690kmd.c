@@ -1181,6 +1181,7 @@ static NTSTATUS APIENTRY A690QueryChildStatus(PVOID ctx, PDXGK_CHILD_STATUS stat
     UNREFERENCED_PARAMETER(nonDestructive);
     if (!status)
         return STATUS_INVALID_PARAMETER;
+    A690Log2("QueryChildStatus type/uid", status->Type, status->ChildUid);
     if (status->Type == StatusConnection) {
         status->HotPlug.Connected = TRUE;
         return STATUS_SUCCESS;
@@ -1317,6 +1318,7 @@ static NTSTATUS A690AssignTargetMode(const DXGK_VIDPN_INTERFACE *vi, D3DKMDT_HVI
 static NTSTATUS APIENTRY A690IsSupportedVidPn(HANDLE hAdapter, DXGKARG_ISSUPPORTEDVIDPN *p)
 {
     UNREFERENCED_PARAMETER(hAdapter);
+    A690Log2("IsSupportedVidPn", 0, 0);
     p->IsVidPnSupported = TRUE;
     return STATUS_SUCCESS;
 }
@@ -1326,6 +1328,7 @@ static NTSTATUS APIENTRY A690RecommendFunctionalVidPn(HANDLE hAdapter,
 {
     UNREFERENCED_PARAMETER(hAdapter);
     UNREFERENCED_PARAMETER(p);
+    A690Log2("RecommendFunctionalVidPn", 0, 0);
     return STATUS_GRAPHICS_NO_RECOMMENDED_FUNCTIONAL_VIDPN;
 }
 
@@ -1339,6 +1342,7 @@ static NTSTATUS APIENTRY A690EnumVidPnCofuncModality(HANDLE hAdapter,
     const D3DKMDT_VIDPN_PRESENT_PATH *path = NULL, *next = NULL;
     NTSTATUS st;
 
+    A690Log2("EnumVidPnCofuncModality pivot", p->EnumPivotType, 0);
     st = a->Dxgk.DxgkCbQueryVidPnInterface(p->hConstrainingVidPn,
                                            DXGK_VIDPN_INTERFACE_VERSION_V1, &vi);
     if (!NT_SUCCESS(st))
@@ -1397,6 +1401,7 @@ static NTSTATUS APIENTRY A690UpdateActiveVidPnPresentPath(HANDLE hAdapter,
 {
     UNREFERENCED_PARAMETER(hAdapter);
     UNREFERENCED_PARAMETER(p);
+    A690Log2("UpdateActiveVidPnPresentPath", 0, 0);
     return STATUS_SUCCESS;
 }
 
@@ -1407,6 +1412,7 @@ static NTSTATUS APIENTRY A690RecommendMonitorModes(HANDLE hAdapter,
     NTSTATUS st;
 
     UNREFERENCED_PARAMETER(hAdapter);
+    A690Log2("RecommendMonitorModes", p->VideoPresentTargetId, 0);
     st = p->pMonitorSourceModeSetInterface->pfnCreateNewModeInfo(p->hMonitorSourceModeSet, &m);
     if (!NT_SUCCESS(st))
         return st;
@@ -1432,6 +1438,7 @@ static NTSTATUS APIENTRY A690RecommendVidPnTopology(HANDLE hAdapter,
 {
     UNREFERENCED_PARAMETER(hAdapter);
     UNREFERENCED_PARAMETER(p);
+    A690Log2("RecommendVidPnTopology", 0, 0);
     return STATUS_GRAPHICS_NO_RECOMMENDED_VIDPN_TOPOLOGY;
 }
 
@@ -1447,6 +1454,7 @@ static NTSTATUS APIENTRY A690QueryVidPnHWCapability(HANDLE hAdapter,
                                                     DXGKARG_QUERYVIDPNHWCAPABILITY *p)
 {
     UNREFERENCED_PARAMETER(hAdapter);
+    A690Log2("QueryVidPnHWCapability", p->SourceId, p->TargetId);
     RtlZeroMemory(&p->VidPnHWCaps, sizeof(p->VidPnHWCaps));
     return STATUS_SUCCESS;
 }
@@ -1471,8 +1479,7 @@ static NTSTATUS APIENTRY A690QueryDeviceDescriptor(PVOID ctx, ULONG childUid,
                                                    PDXGK_DEVICE_DESCRIPTOR desc)
 {
     UNREFERENCED_PARAMETER(ctx);
-    UNREFERENCED_PARAMETER(childUid);
-    UNREFERENCED_PARAMETER(desc);
+    A690Log2("QueryDeviceDescriptor uid/desc", childUid, (ULONG_PTR)desc);
     return STATUS_MONITOR_NO_DESCRIPTOR;
 }
 
@@ -1512,7 +1519,12 @@ static VOID APIENTRY A690Unload(VOID)
 static NTSTATUS APIENTRY A690QueryInterface(PVOID ctx, PQUERY_INTERFACE qi)
 {
     UNREFERENCED_PARAMETER(ctx);
-    UNREFERENCED_PARAMETER(qi);
+    if (qi && qi->InterfaceType) {
+        const ULONG *g = (const ULONG *)qi->InterfaceType;
+        A690Log2("QueryInterface guid0/1", g[0], g[1]);
+        A690Log2("QueryInterface guid2/3", g[2], g[3]);
+        A690Log2("QueryInterface size/ver", qi->Size, qi->Version);
+    }
     return STATUS_NOT_SUPPORTED;
 }
 
