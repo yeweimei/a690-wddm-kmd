@@ -1169,6 +1169,9 @@ static NTSTATUS APIENTRY A690QueryChildRelations(PVOID ctx,
     RtlZeroMemory(rel, size);
     rel[0].ChildDeviceType = TypeVideoOutput;
     rel[0].ChildCapabilities.HpdAwareness = HpdAwarenessAlwaysConnected;
+    rel[0].ChildCapabilities.Type.VideoOutput.InterfaceTechnology = D3DKMDT_VOT_INTERNAL;
+    rel[0].ChildCapabilities.Type.VideoOutput.MonitorOrientationAwareness = D3DKMDT_MOA_NONE;
+    rel[0].ChildCapabilities.Type.VideoOutput.SupportsSdtvModes = FALSE;
     rel[0].AcpiUid = 0;
     rel[0].ChildUid = 0;
     return STATUS_SUCCESS;
