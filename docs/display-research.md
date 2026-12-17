@@ -471,3 +471,30 @@ PHY0 PLL（45 项）：`feedback_divider=0x4e`、`system_muxes=0xc0`、`cmode=0x
 - 真实的接管 = `devcon update a690kmd.inf ACPI\VEN_QCOM&DEV_0636` + 重启，KMD StartDevice 里调 `A690DisplayBringUp`（计划由 `Parameters\BringUp=1` 控制）；
 - 接管后没有 QCDX 分配好的扫描缓冲/面板初始化命令，屏幕会黑（用户已接受），要靠 SSH 看日志；
 - 回滚路径：`PendingRevert=1` + watchdog v3（§15）。
+
+## 17. 第一次真实接管成功（2026-12-18 00:57–01:00）
+
+状态：**ACPI GPU 设备（ACPI\VEN_QCOM&DEV_0636）当前由 a690kmd 0.0.0.28 驱动**，屏幕黑（预期），SSH/Tailscale 正常。
+
+操作序列：
+1. `PendingRevert=1`、`BootAttempts=0`、`BootOk=0`、`Parameters\BringUp=1`
+2. `devcon update a690kmd.inf ACPI\VEN_QCOM&DEV_0636` → 立即切换（热切换，无需重启）：StartDevice → trial attempt 1 → BringUp 跑完
+   （dpu 141 写入、dsi 42、phy 195，全部 readback ok，`bringup done 1`）；系统存活（SSH 正常）。
+3. `shutdown /r /t 5 /f` → 重启。boot time 0:59:08，内核 boot 起自动跑 StartDevice → trial attempt 2 →
+   `bringup done 1`；`BootOk=1`。
+4. 在 watchdog 5 分钟窗口内清 `PendingRevert=0`，保持当前接管状态（不自动回滚）。
+
+重启后（冷启动）差异 —— 我们的 BringUp 写入成功，冷状态与 QCDX live 不同的项：
+- `dpu.lm0.op_mode` 0 → 0x2，`dpu.lm1.op_mode` 0x80000000 → 0x80000002
+- `dpu.intf1/intf2.config` 0x80800000 → 0x00800000（冷状态多了 bit31 = prog fetch enable）
+- `dpu.intf1/intf2` 时序：`hsync_ctl=0x01AB0028`(period **427**) → `0x01970028`(407)；
+  `vsync_period=0x23A720`、`vsync_pulse=0x6AC`、`disp_v_start=0x24B2`、`disp_v_end=0x10D2B1`、
+  `disp_hctl=0x016E0064`、`disp_data_hctl=0x00E90064` —— 都是 htotal=427（多 20 行/列，疑 UEFI GOP 残留模式）的时序。
+- dsi 时钟 CBCR 冷启动时已经=1（branch log 的 `v 0` 输出不是 mismatch，是 logging 约定）。
+- DPU 计划里 141-20=121 项冷状态已匹配（DSC 等已被固件/复位默认值对齐）。
+
+未完成（下一步）：
+- `A690DpuFlush`（CTL_FLUSH/CTL_START）还没执行过——现在是测试它的时机（设备由我们控制）。
+- SSPP 扫描地址（动态，未写）→ 没有 framebuffer，屏幕必黑；WDDM 显示 DDI（VidPN/Commit/Flip）还没做。
+- 面板 HX83121A 初始化命令（cmd mode）未知，面板可能仍在低功耗态。
+- 需要时回滚：`devcon update <qcdx8280-2026.inf> ACPI\VEN_QCOM&DEV_0636`（watchdog Revert() 同）、或设 PendingRevert=1 后重启交给 watchdog。
