@@ -520,3 +520,45 @@ reason 11 的 NOT_SUPPORTED 来自 `DpiFdoInvalidateChildRelations` 透传的 Di
   (a) 找到 dxgkrnl WPP trace GUID 拿 WdLog 行号（WdLogGlobalForLineNumber 会精确指向出错的分支）；
   (b) 在 KMD 侧制造差异实验（比如先注册 DisplayDetectControl DDI、或补答 94bb3993 接口）看是否改变；
   (c) 找一台有 display-capable 的开源 KMD（如 elish 的 DisplayEnable=1 是否真跑过 ACPI GPU0）参考。
+
+## 2026-12-17 11:3x–11:5x：根因锁定 —— 缺 DxgkDdiUpdateMonitorLinkInfo（WDDM2.1+ 必需）
+
+### 关键方法：从 WdLog ETW 拿行级调用链
+- dxgkrnl 的 WdLog*（import 自 WATCHDOG.SYS）输出到 ETW provider
+  `Microsoft-Windows-Watchdog-Events` {70e74dd8-39db-5f6f-6fd1-f5581b29e834}
+  （EventID 101/102/103/104/106/107 等，按 Level 分）。
+  `logman create trace ... -p Microsoft-Windows-Watchdog-Events 0xff... 0xff` 复现失败即可抓到。
+- 事件字段：Return Address（=调用返回点 VA）、LogEntry、Level、Param1..5。
+  用 `NtQuerySystemInformation(11)`（NtQuerySystemInformation 类=SystemModuleInformation）拿内核模块基址
+  （本次 dxgkrnl base=0xFFFFF8033FB60000 size=0x4DF000）→ 把 Return Address 转成 RVA → 对 Ghidra 导出的
+  函数表（DumpFuncs.java）做区间查找，直接落到源码级分支。
+  （我们验证过：ReturnAddress 就是 blr 之后那条指令，其后紧跟 `mov w9,#line; str w9,[WdLogGlobalForLineNumber]`）
+
+### 完整失败链（11:33:07.5469 的 WdLog 时间序）
+```
+DpiFdoStartAdapter (line 0x4127)
+ → DpiFdoCreateRelatedObjects
+   → DpiFdoInvalidateChildRelations (line 0x2e8e)
+     → DpiDxgkDdiDisplayDetectControl → DpiFdoHandleDisplayDetectControl (line 0x4c6b)
+       → DxgkQueryConnectionChanges (line 0x4f07)
+         → DpiPdoHandleChildConnectionChange -_MonitorCreatePhysicalMonitor
+           → MONITOR_MGR::_CreatePhysicalMonitor (line 0x87c)
+             → DXGMONITOR::_InitializeMonitorWithDriver
+               → DXGMONITOR::_UpdateLinkInfo (line 0x1033)
+                 → vtable[0x38] KernelDriver::GetIntegratedDisplayLinkInfo  (非集成屏 → 负值)
+                 → vtable[0x68] KernelDriver::UpdateMonitorLinkInfo
+                    → ADAPTER_DISPLAY::DdiUpdateMonitorLinkInfo → KMD DDI DxgkDdiUpdateMonitorLinkInfo
+                       ❌ 我们没注册 → NULL → STATUS_NOT_SUPPORTED (0xC00000BB)
+```
+- `_UpdateLinkInfo` 里：GetIntegratedDisplayLinkInfo 失败 (w21<0) → 调 UpdateMonitorLinkInfo 得 0xC00000BB
+  → 因等于 DAT_140344240(0xC00000BB) 跳过「invalid NTSTATUS」日志 → 到 3441c0 → GetDriverVersion()>=0x960
+  → 记 line 0x1033 → 返回 0xC00000BB → 逐层上抛 → reason 11。
+- 注：此前所有猜测（child caps、QAI displayid、QueryInterface DSI、残留设备等）都不是根因。
+
+### 修复（commit 1e9f3fb + 9c6631d）
+- 在 a690kmd.c 加 `A690UpdateMonitorLinkInfo`：`p->MonitorLinkInfo.Capabilities.Value=0; DitheringSupport.Value=0;`
+  保留 OS 填的 UsageHints，返回 STATUS_SUCCESS；注册 `init.DxgkDdiUpdateMonitorLinkInfo`。
+- 另：devcon update 用相同 DriverVer 不会刷新 DriverStore 已存包（旧 sys 一直没换）；
+  把 a690kmd.inf DriverVer 升到 12/17/2026,0.0.0.2（commit 9c6631d）才真正装上。
+- CI 每次 -TestSign 生成新测试证书 → 必须把新的 a690kmd-test.cer 导入
+  LocalMachine\Root + TrustedPublisher，否则 devcon 报 0x800b0109（catalog 验证失败）。
