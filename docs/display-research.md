@@ -203,3 +203,36 @@ DCE 基址 0x80000；编码器子块 +0x100 (DSC_0) / +0x200 (DSC_1)，控制子
 **结论：面板 = 1600×2560 拆两半（左/右 800×2560），每半一个 DSC 编码器（DSC 1.1, 8bpp, slice 800×320），
 两个 DSI 各发一半，4 lane，widebus（48bit/pclk），NON_BURST_SYNCH_EVENT，intf1=master / intf2=slave，
 LM0/LM1 → PP0/PP1 → INTF1/INTF2（INTF_MUX: intf1=0x000f0000→PP0, intf2=0x000f0001→PP1）。**
+
+## 9. B 阶段实现（1）：mdss0 电源/时钟模块 `a690_disp.c`
+
+新增 `kmd/skeleton/a690_disp.c/.h`，`A690DispPowerUp(BOOLEAN Apply, A690_LOG_FN Log)`，按 Linux 顺序复刻；
+`Apply=FALSE` 是只读 dry-run（只 log 不改），`Apply=TRUE` 才写。KMD 里 `ProbeDpu=3` 走 dry-run，`ProbeDpu>=4` 走 apply。
+
+### 9.1 序列（全部来自 dispcc-sc8280xp.c / gcc-sc8280xp.c / gdsc.c / clk-rcg2.c）
+1. GCC DISP_AHB_CBCR (gcc page 0x04) + GCC DISP_XO_CBCR (0x28) 先开（访问 dispcc 的前置）
+2. MDSS GDSC（dispcc0 0x3000）：`(v & ~0x00ff0006) | 0x0022f000`（en_rest=2, en_few=2, clk_dis_wait=0xf；HW_CTRL=0, SW_OVERRIDE=0）
+   → 清 SW_COLLAPSE(bit0) → 轮询 PWR_ON(bit31) → 置 RETAIN_FF(bit11)
+3. MDSS AHB RCG (0x2364) cfg=`0x1` → TCXO div1 = 19.2 MHz（PLL1 在 QCDX 下是关的，AHB 只能走 TCXO）；AHB CBCR (0x20bc)
+4. dispcc0 PLL0（LUCID/TRION，offset 0）：1500 MHz = 19.2×78.125
+   L=0x4e, ALPHA=0x2000, CAL_L=0x44(TRION_PLL_CAL_VAL), CONFIG_CTL=0x20485699,
+   CONFIG_CTL_U=0x2261, CONFIG_CTL_U1=0x2a9a699c, USER_CTL=0, USER_CTL_U=0x805,
+   TEST_CTL_U1=0x01800000；MODE|=UPDATE_BYPASS(bit23) → 清 OUTCTRL → OPMODE=STANDBY(0) → MODE|=RESET_N(bit2)
+   → OPMODE=RUN(1) → 等 LOCK_DET(bit31) → USER_CTL|=PLL_OUT_MASK(7) → MODE|=OUTCTRL(bit0)
+5. MDP RCG (0x20f4) cfg=`0x105` → PLL0/3 = 500 MHz；MDP CBCR (0x200c)；LUT CBCR (0x202c)；
+   VSYNC RCG (0x2124) cfg=`0x1` (TCXO)，VSYNC CBCR (0x203c)
+6. GCC DISP_HF_AXI (0x10)、DISP_SF_AXI (0x18) branch on
+7. CORE reset（0x2000）：**只在进入时 GDSC 是关的情况下** assert+deassert 脉冲；否则不动
+8. 收尾读 DPU rev（0xAE01000+0）= 0x80000000
+
+### 9.2 实测（2026-12-17 23:0x，测试机，QCDX 仍在运显示）
+- `ProbeDpu=3` dry-run：几乎全部命中，只有 **LUT 时钟判为未开**：`lut_cbcr=0x220`（bit0=0）。
+- `ProbeDpu=4` apply：唯一实际写入 = 打开 MDP LUT branch（0x220→0x221），随后 `disp powerup done 1`；
+  再跑 dry-run 全部命中（lut 0x221）。显示设备状态正常。
+- 学到的编码：**RCG2 隐藏分频字段 = 2*div − 1**（div 1 是 `1` 不是 0）；CBCR 判 on 要同时看 bit0 和 bit31(CLK_OFF)；
+  QCDX 自己不开 LUT 时钟（0x220），我们的 bring-up 会开。
+
+### 9.3 下一步
+- DPU 子块初始化代码（CTL_TOP/active 位、INTF 时序、LM、DSC 1.2、PP 绑定、SSPP、flush）
+- DSI 控制器 + PHY（stage C），面板时序/初始化命令（HX83121A）
+- 最后才是接管 ACPI GPU 设备（替掉 QCDX，需保留回滚）
