@@ -1594,8 +1594,9 @@ static NTSTATUS APIENTRY A690StartDevice(PVOID ctx, PDXGK_START_INFO start,
                 (VOID)A690DpuFlushStart(0x3u, A690Log2);
             }
             if (A690ParamGetDword(L"SolidFill", 0) == 1) {
-                /* left half red, right half blue (24-bit RGB) */
-                (VOID)A690DpuSolidFill(0x00ff0000u, 0x000000ffu, A690Log2);
+                /* left half red, right half blue; alpha=0xff like Linux
+                 * _dpu_plane_color_fill: (color & 0xFFFFFF) | (alpha << 24) */
+                (VOID)A690DpuSolidFill(0xffff0000u, 0xff0000ffu, A690Log2);
             }
         }
     }
