@@ -1175,12 +1175,14 @@ static const A690_REG_ENTRY g_A690VbifRegs[] = {
 };
 
 static const A690_REG_ENTRY g_A690DsiRegs[] = {
-    { 0x000, "ctrl" }, { 0x00c, "vid_cfg0" }, { 0x01c, "vid_cfg1" },
-    { 0x020, "active_h" }, { 0x024, "active_v" }, { 0x028, "total" },
-    { 0x02c, "hsync" }, { 0x030, "vsync_hpos" }, { 0x034, "vsync_vpos" },
-    { 0x080, "trig_ctrl" }, { 0x0a8, "lane_ctrl" }, { 0x0ac, "lane_swap" },
-    { 0x114, "reset" }, { 0x118, "clk_ctrl" }, { 0x11c, "clk_status" },
-    { 0x128, "phy_reset" }, { 0x1f0, "version" }, { 0x29c, "vid_comp" },
+    /* DSI 6G v2.x: registers sit at xml offset + 4 (DSI_6G_REG_SHIFT) */
+    { 0x000, "6g_hw_version" }, { 0x004, "ctrl" }, { 0x010, "vid_cfg0" },
+    { 0x020, "vid_cfg1" }, { 0x024, "active_h" }, { 0x028, "active_v" },
+    { 0x02c, "total" }, { 0x030, "hsync" }, { 0x034, "vsync_hpos" },
+    { 0x038, "vsync_vpos" }, { 0x084, "trig_ctrl" }, { 0x0ac, "lane_ctrl" },
+    { 0x0b0, "lane_swap" }, { 0x118, "reset" }, { 0x11c, "clk_ctrl" },
+    { 0x120, "clk_status" }, { 0x12c, "phy_reset" }, { 0x1f4, "version" },
+    { 0x2a0, "vid_comp" },
 };
 
 static const A690_REG_ENTRY g_A690DsiPhyRegs[] = {
@@ -1193,94 +1195,122 @@ static const A690_REG_ENTRY g_A690DsiPllRegs[] = {
     { 0x030, "cmode" }, { 0x040, "pll_cntrl" }, { 0x0a8, "outdiv" },
 };
 
-static VOID A690ProbeDpuDump(VOID)
+typedef struct _A690_MDSS_SET {
+    const char *Name;
+    ULONG_PTR MdssPa, MdpPa, VbifPa, DispccPa, Dsi0Pa, Dsi1Pa;
+} A690_MDSS_SET;
+
+/* SC8280XP has two identical display subsystems; which one QCDX drives is
+ * discovered by this read-only dump. */
+static const A690_MDSS_SET g_A690MdssSets[] = {
+    { "mdss0", 0x0AE00000ULL, 0x0AE01000ULL, 0x0AEB0000ULL, 0x0AF00000ULL,
+      0x0AE94000ULL, 0x0AE96000ULL },
+    { "mdss1", 0x22000000ULL, 0x22001000ULL, 0x220B0000ULL, 0x22100000ULL,
+      0x22094000ULL, 0x22096000ULL },
+};
+
+static VOID A690DumpMdssSet(const A690_MDSS_SET *set)
 {
     PHYSICAL_ADDRESS pa;
     volatile UCHAR *mdp = NULL, *vbif = NULL, *mdss = NULL;
-    volatile UCHAR *dispcc = NULL, *gcc = NULL, *dsi0 = NULL, *dsi1 = NULL;
+    volatile UCHAR *dispcc = NULL, *dsi0 = NULL, *dsi1 = NULL;
     ULONG i;
     char pfx[32];
 
-    pa.QuadPart = A690_DPU_MDP_PA;
+    pa.QuadPart = set->MdpPa;
     mdp = (volatile UCHAR *)MmMapIoSpaceEx(pa, 0x90000u, PAGE_READWRITE | PAGE_NOCACHE);
-    pa.QuadPart = A690_DPU_VBIF_PA;
+    pa.QuadPart = set->VbifPa;
     vbif = (volatile UCHAR *)MmMapIoSpaceEx(pa, 0x3000u, PAGE_READWRITE | PAGE_NOCACHE);
-    pa.QuadPart = A690_DPU_MDSS_PA;
+    pa.QuadPart = set->MdssPa;
     mdss = (volatile UCHAR *)MmMapIoSpaceEx(pa, PAGE_SIZE, PAGE_READWRITE | PAGE_NOCACHE);
-    pa.QuadPart = A690_DPU_DISPCC_PA;
+    pa.QuadPart = set->DispccPa;
     dispcc = (volatile UCHAR *)MmMapIoSpaceEx(pa, 0x20000u, PAGE_READWRITE | PAGE_NOCACHE);
-    pa.QuadPart = A690_DPU_GCC_DISP_PA;
-    gcc = (volatile UCHAR *)MmMapIoSpaceEx(pa, PAGE_SIZE, PAGE_READWRITE | PAGE_NOCACHE);
-    pa.QuadPart = A690_DPU_DSI0_PA;
+    pa.QuadPart = set->Dsi0Pa;
     dsi0 = (volatile UCHAR *)MmMapIoSpaceEx(pa, PAGE_SIZE, PAGE_READWRITE | PAGE_NOCACHE);
-    pa.QuadPart = A690_DPU_DSI1_PA;
+    pa.QuadPart = set->Dsi1Pa;
     dsi1 = (volatile UCHAR *)MmMapIoSpaceEx(pa, PAGE_SIZE, PAGE_READWRITE | PAGE_NOCACHE);
-    A690Log2("dpdump maps",
-             ((ULONG_PTR)(mdp != NULL) << 0) | ((ULONG_PTR)(vbif != NULL) << 1) |
+    A690Log2("mdss maps", (ULONG_PTR)(mdp != NULL) | ((ULONG_PTR)(vbif != NULL) << 1) |
              ((ULONG_PTR)(mdss != NULL) << 2) | ((ULONG_PTR)(dispcc != NULL) << 3) |
-             ((ULONG_PTR)(gcc != NULL) << 4) | ((ULONG_PTR)(dsi0 != NULL) << 5) |
-             ((ULONG_PTR)(dsi1 != NULL) << 6), 0);
+             ((ULONG_PTR)(dsi0 != NULL) << 4) | ((ULONG_PTR)(dsi1 != NULL) << 5), 0);
 
-    if (dispcc)
-        A690DumpRegTable("dp.dispcc", dispcc, g_A690DispccRegs,
-                         A690_ARRAY_SIZE(g_A690DispccRegs));
-    if (gcc)
-        A690DumpRegTable("dp.gcc", gcc, g_A690GccDispRegs,
-                         A690_ARRAY_SIZE(g_A690GccDispRegs));
-    if (mdss)
-        A690DumpRegTable("dp.mdss", mdss, g_A690MdssRegs,
-                         A690_ARRAY_SIZE(g_A690MdssRegs));
+    if (dispcc) {
+        RtlStringCbPrintfA(pfx, sizeof(pfx), "%s.dispcc", set->Name);
+        A690DumpRegTable(pfx, dispcc, g_A690DispccRegs, A690_ARRAY_SIZE(g_A690DispccRegs));
+    }
+    if (mdss) {
+        RtlStringCbPrintfA(pfx, sizeof(pfx), "%s.mdss", set->Name);
+        A690DumpRegTable(pfx, mdss, g_A690MdssRegs, A690_ARRAY_SIZE(g_A690MdssRegs));
+    }
     if (mdp) {
-        A690DumpRegTable("dp.top", mdp, g_A690MdpTopRegs,
-                         A690_ARRAY_SIZE(g_A690MdpTopRegs));
+        RtlStringCbPrintfA(pfx, sizeof(pfx), "%s.top", set->Name);
+        A690DumpRegTable(pfx, mdp, g_A690MdpTopRegs, A690_ARRAY_SIZE(g_A690MdpTopRegs));
         for (i = 0; i < 6; i++) {
-            RtlStringCbPrintfA(pfx, sizeof(pfx), "dp.ctl%u", i);
+            RtlStringCbPrintfA(pfx, sizeof(pfx), "%s.ctl%u", set->Name, i);
             A690DumpRegTable(pfx, mdp + 0x15000u + i * 0x1000u, g_A690CtlRegs,
                              A690_ARRAY_SIZE(g_A690CtlRegs));
         }
         for (i = 0; i < 6; i++) {
-            RtlStringCbPrintfA(pfx, sizeof(pfx), "dp.lm%u", i);
+            RtlStringCbPrintfA(pfx, sizeof(pfx), "%s.lm%u", set->Name, i);
             A690DumpRegTable(pfx, mdp + 0x44000u + i * 0x1000u, g_A690LmRegs,
                              A690_ARRAY_SIZE(g_A690LmRegs));
         }
         for (i = 0; i < 6; i++) {
-            RtlStringCbPrintfA(pfx, sizeof(pfx), "dp.pp%u", i);
+            RtlStringCbPrintfA(pfx, sizeof(pfx), "%s.pp%u", set->Name, i);
             A690DumpRegTable(pfx, mdp + 0x69000u + i * 0x1000u, g_A690PpRegs,
                              A690_ARRAY_SIZE(g_A690PpRegs));
         }
-        A690DumpRegTable("dp.intf1", mdp + 0x35000u, g_A690IntfRegs,
-                         A690_ARRAY_SIZE(g_A690IntfRegs));
-        A690DumpRegTable("dp.intf2", mdp + 0x36000u, g_A690IntfRegs,
-                         A690_ARRAY_SIZE(g_A690IntfRegs));
+        RtlStringCbPrintfA(pfx, sizeof(pfx), "%s.intf1", set->Name);
+        A690DumpRegTable(pfx, mdp + 0x35000u, g_A690IntfRegs, A690_ARRAY_SIZE(g_A690IntfRegs));
+        RtlStringCbPrintfA(pfx, sizeof(pfx), "%s.intf2", set->Name);
+        A690DumpRegTable(pfx, mdp + 0x36000u, g_A690IntfRegs, A690_ARRAY_SIZE(g_A690IntfRegs));
     }
-    if (vbif)
-        A690DumpRegTable("dp.vbif", vbif, g_A690VbifRegs,
-                         A690_ARRAY_SIZE(g_A690VbifRegs));
+    if (vbif) {
+        RtlStringCbPrintfA(pfx, sizeof(pfx), "%s.vbif", set->Name);
+        A690DumpRegTable(pfx, vbif, g_A690VbifRegs, A690_ARRAY_SIZE(g_A690VbifRegs));
+    }
     if (dsi0) {
-        A690DumpRegTable("dp.dsi0", dsi0, g_A690DsiRegs,
-                         A690_ARRAY_SIZE(g_A690DsiRegs));
-        A690DumpRegTable("dp.phy0", dsi0 + 0x400u, g_A690DsiPhyRegs,
-                         A690_ARRAY_SIZE(g_A690DsiPhyRegs));
-        A690DumpRegTable("dp.pll0", dsi0 + 0x900u, g_A690DsiPllRegs,
-                         A690_ARRAY_SIZE(g_A690DsiPllRegs));
+        RtlStringCbPrintfA(pfx, sizeof(pfx), "%s.dsi0", set->Name);
+        A690DumpRegTable(pfx, dsi0, g_A690DsiRegs, A690_ARRAY_SIZE(g_A690DsiRegs));
+        RtlStringCbPrintfA(pfx, sizeof(pfx), "%s.phy0", set->Name);
+        A690DumpRegTable(pfx, dsi0 + 0x400u, g_A690DsiPhyRegs, A690_ARRAY_SIZE(g_A690DsiPhyRegs));
+        RtlStringCbPrintfA(pfx, sizeof(pfx), "%s.pll0", set->Name);
+        A690DumpRegTable(pfx, dsi0 + 0x900u, g_A690DsiPllRegs, A690_ARRAY_SIZE(g_A690DsiPllRegs));
     }
     if (dsi1) {
-        A690DumpRegTable("dp.dsi1", dsi1, g_A690DsiRegs,
-                         A690_ARRAY_SIZE(g_A690DsiRegs));
-        A690DumpRegTable("dp.phy1", dsi1 + 0x400u, g_A690DsiPhyRegs,
-                         A690_ARRAY_SIZE(g_A690DsiPhyRegs));
-        A690DumpRegTable("dp.pll1", dsi1 + 0x900u, g_A690DsiPllRegs,
-                         A690_ARRAY_SIZE(g_A690DsiPllRegs));
+        RtlStringCbPrintfA(pfx, sizeof(pfx), "%s.dsi1", set->Name);
+        A690DumpRegTable(pfx, dsi1, g_A690DsiRegs, A690_ARRAY_SIZE(g_A690DsiRegs));
+        RtlStringCbPrintfA(pfx, sizeof(pfx), "%s.phy1", set->Name);
+        A690DumpRegTable(pfx, dsi1 + 0x400u, g_A690DsiPhyRegs, A690_ARRAY_SIZE(g_A690DsiPhyRegs));
+        RtlStringCbPrintfA(pfx, sizeof(pfx), "%s.pll1", set->Name);
+        A690DumpRegTable(pfx, dsi1 + 0x900u, g_A690DsiPllRegs, A690_ARRAY_SIZE(g_A690DsiPllRegs));
     }
 
     if (mdp) MmUnmapIoSpace((PVOID)mdp, 0x90000u);
     if (vbif) MmUnmapIoSpace((PVOID)vbif, 0x3000u);
     if (mdss) MmUnmapIoSpace((PVOID)mdss, PAGE_SIZE);
     if (dispcc) MmUnmapIoSpace((PVOID)dispcc, 0x20000u);
-    if (gcc) MmUnmapIoSpace((PVOID)gcc, PAGE_SIZE);
     if (dsi0) MmUnmapIoSpace((PVOID)dsi0, PAGE_SIZE);
     if (dsi1) MmUnmapIoSpace((PVOID)dsi1, PAGE_SIZE);
-    A690Log2("dpdump done", 1, 0);
+}
+
+static VOID A690ProbeDpuDump(VOID)
+{
+    PHYSICAL_ADDRESS pa;
+    volatile UCHAR *gcc = NULL;
+    ULONG i;
+    char buf[160];
+
+    pa.QuadPart = A690_DPU_GCC_DISP_PA;
+    gcc = (volatile UCHAR *)MmMapIoSpaceEx(pa, PAGE_SIZE, PAGE_READWRITE | PAGE_NOCACHE);
+    if (gcc) {
+        A690DumpRegTable("gccdisp", gcc, g_A690GccDispRegs,
+                         A690_ARRAY_SIZE(g_A690GccDispRegs));
+        MmUnmapIoSpace((PVOID)gcc, PAGE_SIZE);
+    }
+    for (i = 0; i < A690_ARRAY_SIZE(g_A690MdssSets); i++)
+        A690DumpMdssSet(&g_A690MdssSets[i]);
+    RtlStringCbPrintfA(buf, sizeof(buf), "dpdump done\r\n");
+    A690LogText(buf);
 }
 
 static VOID A690ProbeDpu(VOID)
