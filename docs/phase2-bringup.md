@@ -613,3 +613,25 @@ DpiFdoStartAdapter (line 0x4127)
   Mesa d3d10umd+zink→turnip（WDDM KNL）的真 UMD。
 - 经验：`UserModeDriverName` 必须 3 槽位填满（D3D9/D3D10/D3D11）；`InstalledDisplayDrivers` 也要设；
   devcon update 需要新 DriverVer 才会换 DriverStore 包；CI 新 cert 要导入 Root+TrustedPublisher。
+
+## 2026-12-17 15:0x–15:4x：Mesa 26.2.7 d3d10umd UMD 构建成功 + 上机（仍黑屏）
+
+### 构建（本地 Linux 交叉编译）
+- 工具链：llvm-mingw 20261215 (clang 23.1.8, aarch64-w64-windows-gnu) + meson 1.12.1 venv (/tmp/mesavenv) + ninja。
+- 源码：Mesa 26.2.7 tarball（26.3.1 已移除 d3d10umd）。
+- 第一次构建的补丁：
+  1) include/winddk 缺 WDK/SDK 头 → 拷入 d3d10umddi.h/d3dkmddi.h/d3dkmdt.h/d3dkmthk.h/d3dukmdt.h/d3dumddi.h/dxgiddi.h/dxmini.h/wmidata.h + d3d1xTokenizedProgramFormat.hpp + dxgitype.h/dxgiformat.h/dxgi.h
+  2) Debug.cpp 的 __asm("int3") 在 aarch64 编不过 → 改 __debugbreak()（加 _M_ARM64/__aarch64__ 分支）
+  3) 链接缺 ureg_*：meson.build 的 with_gfx_compute 判定加入 with_gallium_st_d3d10umd（否则 TGSI 源不编）
+- 产出：build-umd-a690/src/gallium/targets/d3d10umd/a690umd.dll（11.8MB ARM64，导出 OpenAdapter10/OpenAdapter10_2 + 47 个 D3DKMT*）。
+- meson 选项：-Dplatforms=windows -Dgallium-drivers=zink,softpipe -Dgallium-d3d10umd=true -Dgallium-d3d10-dll-name=a690umd -Dvulkan-drivers= -Dllvm=disabled -Dopengl=false ...（zink+softpipe；没带 vulkan driver）
+
+### 上机
+- DriverStore 写保护：DriverStore\FileRepository\a690kmd.inf_... 只有 SYSTEM/Everyone(RX) ACL →
+  Copy-Item Access Denied；takeown /F <dir> /R /A + icacls <dir> /grant "Administrators:(OI)(CI)F" 后可写。
+- 换上 Mesa a690umd.dll（11859456B）→ 杀 dwm 重启 → DWM (pid 16496) 的模块列表里出现了 Mesa a690umd.dll（+ d3d10warp）。
+- 结果：没有 d2d1 崩溃（stub UMD 时会崩），但**屏幕黑屏**；KMD 日志 15:33:46 后没再增长（无新 D3DKMT 活动）。
+- 已回滚 QCDX。
+- 观察：DWM 里同时有 d3d10warp（可能回退 WARP）→ 我们的 Mesa UMD（zink 没有 vulkan 后端 + softpipe 兜底）→ 设备创建不成功之类的原因。
+- 下一步（正道）：补 turnip 的 WDDM KNL 后端（tu_knl_wddm，参照 elish 的 D3DKMT 思路），以及 KMD 侧 D3DKMT 对应 DDI 的真实现
+  （alloc/submit/fence），还有 KMD 的 GPU bring-up（GMU/SQE/CP）。
