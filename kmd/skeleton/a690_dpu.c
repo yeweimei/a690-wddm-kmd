@@ -689,3 +689,50 @@ NTSTATUS A690DpuFlushStart(ULONG SsppFlush, A690_LOG_FN Log)
     MmUnmapIoSpace((PVOID)mdp, A690_MDP_SIZE);
     return STATUS_SUCCESS;
 }
+
+
+NTSTATUS A690DpuSolidFill(ULONG Color0, ULONG Color1, A690_LOG_FN Log)
+{
+    PHYSICAL_ADDRESS pa;
+    volatile UCHAR *mdp = NULL;
+    A690_DPU_CTX ctx;
+
+    if (!Log)
+        return STATUS_INVALID_PARAMETER;
+
+    pa.QuadPart = A690_MDP_PA;
+    mdp = (volatile UCHAR *)MmMapIoSpaceEx(pa, A690_MDP_SIZE,
+                                           PAGE_READWRITE | PAGE_NOCACHE);
+    if (!mdp) {
+        Log("solid map failed", 0, 0);
+        return STATUS_UNSUCCESSFUL;
+    }
+
+    /* VIG0 / VIG1: solid fill (format bit22) + constant color */
+    A690DpuWrite(mdp, 0x04000u + SSPP_SRC_FORMAT,
+                 A690DpuRead(mdp, 0x04000u + SSPP_SRC_FORMAT) | (1u << 22));
+    A690DpuWrite(mdp, 0x04000u + 0x3cu, Color0);
+    A690DpuWrite(mdp, 0x06000u + SSPP_SRC_FORMAT,
+                 A690DpuRead(mdp, 0x06000u + SSPP_SRC_FORMAT) | (1u << 22));
+    A690DpuWrite(mdp, 0x06000u + 0x3cu, Color1);
+
+    /* CTL_LAYER: LM0 stage0 <- VIG0, LM1 stage0 <- VIG1 (BORDER_OUT bit24) */
+    A690DpuWrite(mdp, DPU_CTL_OFF + 0x000u, 0x01000001u);
+    A690DpuWrite(mdp, DPU_CTL_OFF + 0x004u, 0x01000008u);
+    A690DpuWrite(mdp, DPU_CTL_OFF + 0x040u, 0u);
+    A690DpuWrite(mdp, DPU_CTL_OFF + 0x044u, 0u);
+    A690DpuWrite(mdp, DPU_CTL_OFF + 0x070u, 0u);
+    A690DpuWrite(mdp, DPU_CTL_OFF + 0x074u, 0u);
+    A690DpuWrite(mdp, DPU_CTL_OFF + 0x0a0u, 0u);
+    A690DpuWrite(mdp, DPU_CTL_OFF + 0x0a4u, 0u);
+    Log("solid colors", Color0, Color1);
+
+    RtlZeroMemory(&ctx, sizeof(ctx));
+    ctx.Mdp = mdp;
+    ctx.Log = Log;
+    ctx.Write = TRUE;
+    A690DpuFlush(&ctx, 0x3u);
+
+    MmUnmapIoSpace((PVOID)mdp, A690_MDP_SIZE);
+    return STATUS_SUCCESS;
+}

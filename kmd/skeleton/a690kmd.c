@@ -1583,6 +1583,10 @@ static NTSTATUS APIENTRY A690StartDevice(PVOID ctx, PDXGK_START_INFO start,
                 /* VIG0+VIG1 flush bits (CTL_FLUSH bit0/bit1) */
                 (VOID)A690DpuFlushStart(0x3u, A690Log2);
             }
+            if (A690ParamGetDword(L"SolidFill", 0) == 1) {
+                /* left half red, right half blue (24-bit RGB) */
+                (VOID)A690DpuSolidFill(0x00ff0000u, 0x000000ffu, A690Log2);
+            }
         }
     }
     A690Log2("StartDevice done", a->StartInfo.AdapterLuid.LowPart, 0);

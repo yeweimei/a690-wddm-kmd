@@ -36,3 +36,6 @@ NTSTATUS A690DpuDumpSspp(A690_LOG_FN Log);
 /* Trigger CTL flush + start (video pipeline kick). SsppFlush = CTL_FLUSH
  * bits for the source pipes in use (VIG0|VIG1 = 0x3). */
 NTSTATUS A690DpuFlushStart(ULONG SsppFlush, A690_LOG_FN Log);
+
+/* Solid-fill test: VIG0->LM0 (left) and VIG1->LM1 (right) constant colors. */
+NTSTATUS A690DpuSolidFill(ULONG Color0, ULONG Color1, A690_LOG_FN Log);
