@@ -173,3 +173,33 @@ intf1 时序解码（半屏值，分屏 split 后）：
 ### 8.4 待补测（下一轮 ProbeDpu=2）
 - DSC 编码器活配置（0x80000+0x100 / +0x200，已加入 dump 表）与 `INTF_MUX`（0x25c）
 - 测前先唤醒屏幕（否则读回全 0）
+
+### 8.5 DSC 活配置（DPU 8.0 用的是 DSC 1.2 硬件块：`dpu_hw_dsc_1_2.c`）
+DCE 基址 0x80000；编码器子块 +0x100 (DSC_0) / +0x200 (DSC_1)，控制子块 +0xF00 / +0xF80。两个 DSC 寄存器完全一致：
+
+| 寄存器 | 值 | 解码 |
+|---|---|---|
+| ENC_DF_CTRL (0x100) | 0x257c0202 | initial_lines=2，bit9 video=1，obuf_max_addr=2399 |
+| DSC_MAIN_CONF (0x130) | 0x10120258 | **dsc_version_minor=1 → DSC 1.1**；bpp=8.0（0x80/16）；block_pred_enable=1；convert_rgb=1；line_buf_depth=9；bpc=8 |
+| DSC_PICTURE_SIZE (0x134) | 0x0a000320 | 800×2560（每 DSC 半屏） |
+| DSC_SLICE_SIZE (0x138) | 0x00140320 | slice 800×320（竖直 8 个 slice） |
+| DSC_MISC_SIZE (0x13c) | 0x320 | slice_chunk_size=800 |
+| DSC_HRD_DELAYS (0x140) | 0x02910200 | initial_xmit_delay=512，initial_dec_delay=657 |
+| DSC_RC_SCALE (0x144) | 0x20 | initial_scale_value=32 |
+| DSC_RC_SCALE_INC_DEC (0x148) | 0x000b0247 | scale_increment_interval=583，scale_decrement_interval=11 |
+| DSC_RC_OFFSETS_1 (0x14c) | 0x0c | first_line_bpg_offset=12，second_line=0 |
+| DSC_RC_OFFSETS_2 (0x150) | 0x0368050e | nfl_bpg_offset=1294，slice_bpg_offset=872 |
+| DSC_RC_OFFSETS_3 (0x154) | 0x10e01800 | initial_offset=6144，final_offset=4320 |
+| DSC_FLATNESS_QP (0x15c) | 0x983 | min 3 / max 12 / thresh 2 |
+| DSC_RC_MODEL_SIZE (0x160) | 0x2000 | 8192 |
+| DSC_RC_CONFIG (0x164) | 0x03316b06 | edge=6, lim0=11, lim1=11, tgt_hi=3, tgt_lo=3 |
+| rc_buf_thresh ×4 | 0x382a1c0e, 0x69625446, 0x7b797770, 0x00007e7d | 标准 DSC 默认表 |
+| rc_min/max_qp, rc_bpg_offsets | 见 log | 标准 DSC 默认表 |
+| DSC_CFG (ctl +0xF04) | 0x801 | enable=1, bpc8=1, video 模式（bit17=0） |
+| DSC_DATA_IN_SWAP (ctl +0xF08) | 0x2c688 | |
+| DSC_CTL (ctl +0xF00) | dsc0=0, dsc1=1 | |
+| DSC_CLK_CTRL (ctl +0xF0C) | dsc0=0, dsc1=0xc0000000 | |
+
+**结论：面板 = 1600×2560 拆两半（左/右 800×2560），每半一个 DSC 编码器（DSC 1.1, 8bpp, slice 800×320），
+两个 DSI 各发一半，4 lane，widebus（48bit/pclk），NON_BURST_SYNCH_EVENT，intf1=master / intf2=slave，
+LM0/LM1 → PP0/PP1 → INTF1/INTF2（INTF_MUX: intf1=0x000f0000→PP0, intf2=0x000f0001→PP1）。**
