@@ -1212,13 +1212,23 @@ static const A690_REG_ENTRY g_A690MdpTopRegs[] = {
 };
 
 static const A690_REG_ENTRY g_A690CtlRegs[] = {
-    { 0x014, "top" }, { 0x0e4, "m3d_active" }, { 0x0e8, "dsc_active" },
-    { 0x0f4, "intf_active" }, { 0x12c, "pipe_active" },
+    { 0x000, "layer0" }, { 0x004, "layer1" }, { 0x008, "layer2" },
+    { 0x00c, "layer3" }, { 0x010, "layer4" }, { 0x014, "top" },
+    { 0x040, "layer_ext0" }, { 0x044, "layer_ext1" },
+    { 0x070, "layer_ext2_0" }, { 0x074, "layer_ext2_1" },
+    { 0x0a0, "layer_ext3_0" }, { 0x0a4, "layer_ext3_1" },
+    { 0x0b8, "layer_ext4_0" }, { 0x0bc, "layer_ext4_1" },
+    { 0x0e4, "m3d_active" }, { 0x0e8, "dsc_active" },
+    { 0x0f4, "intf_active" }, { 0x0fc, "fetch_pipe_active" },
+    { 0x12c, "pipe_active" },
     { 0x130, "layer_active" }, { 0x134, "intf_master" },
 };
 
 static const A690_REG_ENTRY g_A690LmRegs[] = {
     { 0x00, "op_mode" }, { 0x04, "out_size" },
+    { 0x20, "blend0_op" }, { 0x24, "blend0_const_alpha" },
+    { 0x28, "blend0_fg_alpha" }, { 0x2c, "blend0_bg_alpha" },
+    { 0x08, "border_color_0" }, { 0x0c, "border_color_1" },
 };
 
 static const A690_REG_ENTRY g_A690PpRegs[] = {
