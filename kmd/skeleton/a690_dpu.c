@@ -16,6 +16,8 @@
 //   (2026-12-17, display on) and are not derivable from mainline code alone.
 
 #include <ntddk.h>
+#include <ntstrsafe.h>
+#include <stdarg.h>
 
 #include "a690_dpu.h"
 
