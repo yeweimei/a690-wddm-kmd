@@ -562,3 +562,29 @@ DpiFdoStartAdapter (line 0x4127)
   把 a690kmd.inf DriverVer 升到 12/17/2026,0.0.0.2（commit 9c6631d）才真正装上。
 - CI 每次 -TestSign 生成新测试证书 → 必须把新的 a690kmd-test.cer 导入
   LocalMachine\Root + TrustedPublisher，否则 devcon 报 0x800b0109（catalog 验证失败）。
+
+## 2026-12-17 11:47 之后：UpdateMonitorLinkInfo 修复生效 → 进入 UMD 阶段（DWM 崩）
+
+- 装上新 KMD（DriverVer 0.0.0.2）后：
+  - KMD 日志出现 `UpdateMonitorLinkInfo target` → 新 DDI 被调用；DxgKrnl-Admin 11:44:45 之后**不再出现 549**。
+    → reason 11 / DpiFdoCreateRelatedObjectsFailed 确认已解决。
+  - 启动继续往下：一堆 QueryInterface（GPU_PARTITION / brightness / DP / diagnostics…）、
+    `IsSupportedVidPn` ×N、`EnumVidPnCofuncModality` pivot 1..5、`CreateDevice`，
+    之后 KMD 日志进入 QAI type 24/25（NODEPERFDATA/ADAPTERPERFDATA）+ type 0（UMDRIVERPRIVATE, 0x730）的重复查询循环。
+- 但屏幕黑 + 机器失联（Tailscale offline），系统其实没崩：
+  - System 事件：11:47:10 起 `Win32k/263` 每 5 秒一次，持续到 13:07:54（1972 次）。
+  - Application 日志：11:57:59 起 `dwm.exe` 在 `qcdx11arm64xum.dll`（原厂 UMD）里 0xc0000005 @0x156d0
+    反复崩溃（约每 5s 一次，共 902 次，直到 13:08）。
+  - 没有内核 bugcheck：事件 1001 里的 0x1C8 全是 `MANUALLY_INITIATED_POWER_BUTTON_HOLD`（用户长按电源）。
+  - Watchdog 没触发（没有重启过 → 启动任务自然不跑）；这次失联的根因是"启动成功但 DWM 崩死循环"，不是崩溃重启。
+- 恢复：用户在安全模式用发布名（oemNN.inf）删除 a690kmd 驱动包后重启，回到 QCDX 正常。
+  - 注：`pnputil /delete-driver a690kmd.inf` 报"不是安装的 oem inf" → 必须用 `pnputil /enum-drivers` 里的发布名 oemNN.inf。
+  - 当前：GPU=QCDX OK；a690kmd.inf 包仍在 DriverStore（未删掉，但未加载）；A690Watchdog 任务仍 Ready。
+- 现状/下一步：
+  - 仓库 `umd/` 是空的，`a690umd.dll` 不存在（INF 的 UserModeDriverName 指向它）。
+    dxgkrnl 这个阶段加载/崩溃的是原厂 UMD `qcdx11arm64xum.dll`。
+  - 下一步方向：a) 弄清启动成功后为何用的是 qcdx UMD（INF 的 UserModeDriverName=a690umd.dll 缺失时的回退？）
+    b) 决定是补一个最小 UMD（a690umd.dll）还是设法让显示栈不与原厂 UMD 混用；
+    c) 用 WdLog ETW + DWM crash 记录继续查。
+  - 安全教训：这次黑屏（dwm 崩）不会触发内核 bugcheck，也不会重启 → 启动型 watchdog 救不了；
+    下次真机实验需要一条"无需重启也能自动回滚"的机制（例如定时检查 + 不依赖重启的 revert）。
