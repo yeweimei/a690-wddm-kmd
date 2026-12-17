@@ -39,3 +39,7 @@ NTSTATUS A690DpuFlushStart(ULONG SsppFlush, A690_LOG_FN Log);
 
 /* Solid-fill test: VIG0->LM0 (left) and VIG1->LM1 (right) constant colors. */
 NTSTATUS A690DpuSolidFill(ULONG Color0, ULONG Color1, A690_LOG_FN Log);
+
+/* Linear-memory scan test: allocate a 1600x2560 buffer (red/blue halves),
+ * point DMA3 at it, compare LM MISR against the solid-fill image. */
+NTSTATUS A690DpuMemScanTest(A690_LOG_FN Log);

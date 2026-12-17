@@ -785,3 +785,115 @@ NTSTATUS A690DpuSolidFill(ULONG Color0, ULONG Color1, A690_LOG_FN Log)
     MmUnmapIoSpace((PVOID)mdp, A690_MDP_SIZE);
     return STATUS_SUCCESS;
 }
+
+
+/* ---- memory scan test (SSPP linear fetch + LM MISR checksum) ---- */
+
+static ULONG A690DpuLmMisrRead(volatile UCHAR *mdp, ULONG lmOff,
+                               A690_LOG_FN Log, const char *tag)
+{
+    ULONG ctrl, sig = 0;
+
+    A690DpuWrite(mdp, lmOff + 0x310u, (1u << 10)); /* MISR_CTRL_STATUS_CLEAR */
+    A690DpuWrite(mdp, lmOff + 0x310u, 0x1u | (1u << 8) | (1u << 31));
+    KeStallExecutionProcessor(60000); /* >2 frames at 60Hz */
+    ctrl = A690DpuRead(mdp, lmOff + 0x310u);
+    if (ctrl & 0x200u)
+        sig = A690DpuRead(mdp, lmOff + 0x314u);
+    Log(tag, ctrl, sig);
+    return sig;
+}
+
+NTSTATUS A690DpuMemScanTest(A690_LOG_FN Log)
+{
+    PHYSICAL_ADDRESS pa, max;
+    volatile UCHAR *mdp = NULL;
+    PVOID buf = NULL;
+    SIZE_T size;
+    ULONG_PTR paVal;
+    ULONG x, y;
+    ULONG *p;
+    ULONG sig0, sig1, sig2;
+    A690_DPU_CTX ctx;
+    const ULONG s7 = 0x2a000u;
+
+    if (!Log)
+        return STATUS_INVALID_PARAMETER;
+
+    size = 1600u * 2560u * 4u;
+    max.QuadPart = -1LL;
+    buf = MmAllocateContiguousMemory(size, max);
+    if (!buf) {
+        Log("scan alloc failed", size, 0);
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
+    paVal = MmGetPhysicalAddress(buf).QuadPart;
+    Log("scan buf pa", (ULONG_PTR)paVal, (ULONG_PTR)size);
+
+    /* fill left half red / right half blue in ABGR8888 (A:B:G:R word) */
+    p = (ULONG *)buf;
+    for (y = 0; y < 2560u; y++) {
+        for (x = 0; x < 1600u; x++)
+            p[y * 1600u + x] = (x < 800u) ? 0xff0000ffu : 0xffff0000u;
+    }
+
+    pa.QuadPart = A690_MDP_PA;
+    mdp = (volatile UCHAR *)MmMapIoSpaceEx(pa, A690_MDP_SIZE,
+                                           PAGE_READWRITE | PAGE_NOCACHE);
+    if (!mdp) {
+        Log("scan map failed", 0, 0);
+        MmFreeContiguousMemory(buf);
+        return STATUS_UNSUCCESSFUL;
+    }
+
+    /* baseline MISR of the current solid-fill image */
+    sig0 = A690DpuLmMisrRead(mdp, 0x44000u, Log, "misr lm0 solid");
+    A690DpuLmMisrRead(mdp, 0x45000u, Log, "misr lm1 solid");
+
+    /* DMA3 linear fetch from the buffer (geometry as solid fill) */
+    A690DpuWrite(mdp, s7 + 0x00u, 0x0a000320u);
+    A690DpuWrite(mdp, s7 + 0x08u, 0u);
+    A690DpuWrite(mdp, s7 + 0x0cu, 0x0a000320u);
+    A690DpuWrite(mdp, s7 + 0x10u, 0u);
+    A690DpuWrite(mdp, s7 + 0x14u, (ULONG)paVal); /* src0 rect0 */
+    A690DpuWrite(mdp, s7 + 0x18u, (ULONG)paVal); /* src1 rect1 */
+    A690DpuWrite(mdp, s7 + 0x1cu, 0u);
+    A690DpuWrite(mdp, s7 + 0x20u, 0u);
+    A690DpuWrite(mdp, s7 + 0x24u, 0x19001900u); /* ystride0: 6400 both halves */
+    A690DpuWrite(mdp, s7 + 0x28u, 0u);           /* ystride1 */
+    A690DpuWrite(mdp, s7 + 0x30u, 0x000237ffu);  /* linear ABGR8888 */
+    A690DpuWrite(mdp, s7 + 0x34u, 0x03010002u);
+    A690DpuWrite(mdp, s7 + 0x38u, 0x80000000u);
+    A690DpuWrite(mdp, s7 + 0x160u, 0x0a000320u);
+    A690DpuWrite(mdp, s7 + 0x164u, 0x00000320u);
+    A690DpuWrite(mdp, s7 + 0x168u, 0x00000320u);
+    A690DpuWrite(mdp, s7 + 0x16cu, 0x0a000320u);
+    A690DpuWrite(mdp, s7 + 0x170u, 0x00000003u);
+    A690DpuWrite(mdp, s7 + 0x174u, 0x000237ffu);
+    A690DpuWrite(mdp, s7 + 0x178u, 0x03010002u);
+    A690DpuWrite(mdp, s7 + 0x17cu, 0x80000000u);
+
+    RtlZeroMemory(&ctx, sizeof(ctx));
+    ctx.Mdp = mdp;
+    ctx.Log = Log;
+    ctx.Write = TRUE;
+    A690DpuFlush(&ctx, 1u << 25);
+
+    KeStallExecutionProcessor(60000);
+    sig1 = A690DpuLmMisrRead(mdp, 0x44000u, Log, "misr lm0 scan");
+    A690DpuLmMisrRead(mdp, 0x45000u, Log, "misr lm1 scan");
+    Log("misr cmp lm0", sig0, sig1);
+
+    /* change buffer content: all green, expect MISR to change */
+    for (y = 0; y < 2560u; y++)
+        for (x = 0; x < 1600u; x++)
+            p[y * 1600u + x] = 0xff00ff00u;
+    KeStallExecutionProcessor(60000);
+    sig2 = A690DpuLmMisrRead(mdp, 0x44000u, Log, "misr lm0 green");
+    Log("misr cmp green", sig1, sig2);
+
+    MmUnmapIoSpace((PVOID)mdp, A690_MDP_SIZE);
+    MmFreeContiguousMemory(buf);
+    Log("scan test done", 1, 0);
+    return STATUS_SUCCESS;
+}

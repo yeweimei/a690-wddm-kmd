@@ -1598,6 +1598,8 @@ static NTSTATUS APIENTRY A690StartDevice(PVOID ctx, PDXGK_START_INFO start,
                  * _dpu_plane_color_fill: (color & 0xFFFFFF) | (alpha << 24) */
                 (VOID)A690DpuSolidFill(0xffff0000u, 0xff0000ffu, A690Log2);
             }
+            if (A690ParamGetDword(L"ScanTest", 0) == 1)
+                (VOID)A690DpuMemScanTest(A690Log2);
         }
     }
     A690Log2("StartDevice done", a->StartInfo.AdapterLuid.LowPart, 0);
