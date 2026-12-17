@@ -1473,6 +1473,8 @@ static VOID A690ProbeDpu(VOID)
         A690DispDsiClocks(FALSE, A690Log2);
     else if (probe == 16)
         A690DispDsiClocks(TRUE, A690Log2);
+    else if (probe == 20)
+        A690DisplayBringUp(TRUE, A690Log2);
     else if (probe == 10)
         A690DsiProgram(0, A690Log2);
     else if (probe == 11)

@@ -17,6 +17,8 @@
 #include <ntddk.h>
 
 #include "a690_disp.h"
+#include "a690_dpu.h"
+#include "a690_dsi.h"
 
 #define A690_DISP_TAG 'P69A'
 
@@ -438,4 +440,56 @@ NTSTATUS A690DispDsiClocks(BOOLEAN Apply, A690_LOG_FN Log)
     MmUnmapIoSpace((PVOID)cc, A690_DISPCC0_SIZE);
     Log("dsi clk done", ok, 0);
     return ok ? STATUS_SUCCESS : STATUS_UNSUCCESSFUL;
+}
+
+
+/* ---- Full mdss0 display bring-up sequence ----
+ * Order: mdss0 power/clock (dispcc0 GDSC, PLL0, MDP/AHB/VSYNC), DSI clocks
+ * (byte/pclk/esc), DPU sub-blocks (CTL/LM/INTF/DSC/PP/SSPP), DSI controllers
+ * and DSI PHYs. Every step was verified against the live QCDX state
+ * (ProbeDpu=5/10/13/15) before being combined here. */
+NTSTATUS A690DisplayBringUp(BOOLEAN Force, A690_LOG_FN Log)
+{
+    NTSTATUS st;
+    ULONG dpuFlags, dsiFlags;
+
+    if (!Log)
+        return STATUS_INVALID_PARAMETER;
+
+    Log("bringup start", Force ? 1 : 0, 0);
+
+    st = A690DispPowerUp(TRUE, Log);
+    if (!NT_SUCCESS(st)) {
+        Log("bringup mdss power failed", st, 0);
+        return st;
+    }
+
+    st = A690DispDsiClocks(TRUE, Log);
+    if (!NT_SUCCESS(st)) {
+        Log("bringup dsi clocks failed", st, 0);
+        return st;
+    }
+
+    dpuFlags = A690_DPU_PROG_WRITE | (Force ? A690_DPU_PROG_FORCE : 0u);
+    st = A690DpuProgram(dpuFlags, Log);
+    if (!NT_SUCCESS(st)) {
+        Log("bringup dpu failed", st, 0);
+        return st;
+    }
+
+    dsiFlags = A690_DSI_PROG_WRITE | (Force ? A690_DSI_PROG_FORCE : 0u);
+    st = A690DsiProgram(dsiFlags, Log);
+    if (!NT_SUCCESS(st)) {
+        Log("bringup dsi failed", st, 0);
+        return st;
+    }
+
+    st = A690DsiPhyProgram(dsiFlags, Log);
+    if (!NT_SUCCESS(st)) {
+        Log("bringup dsi phy failed", st, 0);
+        return st;
+    }
+
+    Log("bringup done", 1, 0);
+    return STATUS_SUCCESS;
 }

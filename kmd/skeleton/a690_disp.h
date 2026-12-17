@@ -18,3 +18,7 @@ NTSTATUS A690DispPowerUp(BOOLEAN Apply, A690_LOG_FN Log);
 
 /* Verify/program the dispcc0 DSI byte/pclk/esc clock plan (live 60Hz config). */
 NTSTATUS A690DispDsiClocks(BOOLEAN Apply, A690_LOG_FN Log);
+
+/* Full mdss0 display bring-up sequence (mdss0 power/clock, DSI clocks, DPU
+ * sub-blocks, DSI controllers, DSI PHYs). Force = write identical values too. */
+NTSTATUS A690DisplayBringUp(BOOLEAN Force, A690_LOG_FN Log);
