@@ -70,6 +70,8 @@ CopyFiles    = A690Kmd_Files
 AddReg       = A690Gpu_AddReg
 
 [A690Gpu_AddReg]
+HKR,, UserModeDriverName,    %REG_MULTI_SZ%, a690umd.dll
+HKR,, UserModeDriverNameWow, %REG_MULTI_SZ%, a690umd.dll
 HKR,, HardwareInformation.AdapterString, %REG_BINARY%, 41,00,36,00,39,00,30,00,20,00,4b,00,4d,00,44,00,20,00,73,00,6b,00,65,00,6c,00,65,00,74,00,6f,00,6e,00,00,00
 HKR,, HardwareInformation.ChipType,   %REG_BINARY%, 41,00,36,00,39,00,30,00,00,00
 HKR,, HardwareInformation.MemorySize, %REG_DWORD%, 0
