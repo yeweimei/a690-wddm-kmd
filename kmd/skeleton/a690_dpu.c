@@ -627,7 +627,16 @@ static const A690_SSPP_REG g_A690SsppRegs[] = {
     { 0x068u, "creq_lut" },
     { 0x06cu, "qos_ctrl" },
     { 0x0b4u, "deci_config" },
+    { 0x160u, "out_size_rec1" },
+    { 0x164u, "out_xy_rec1" },
+    { 0x168u, "src_xy_rec1" },
+    { 0x16cu, "src_size_rec1" },
     { 0x170u, "multirect_op" },
+    { 0x174u, "src_format_rec1" },
+    { 0x178u, "unpack_pat_rec1" },
+    { 0x17cu, "src_op_mode_rec1" },
+    { 0x180u, "const_color_rec1" },
+    { 0x1c0u, "ubwc_static_rec1" },
     { 0x330u, "clk_ctrl" },
 };
 
