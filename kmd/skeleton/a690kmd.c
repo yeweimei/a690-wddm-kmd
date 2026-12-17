@@ -43,6 +43,37 @@ static VOID A690Log2(const char *tag, ULONG_PTR v1, ULONG_PTR v2)
     ZwWriteFile(g_LogHandle, NULL, NULL, NULL, &iosb, buf, (ULONG)strlen(buf), NULL, NULL);
     (VOID)ZwFlushBuffersFile(g_LogHandle, &iosb);
 }
+
+/* ---- trial-mode accounting (HKLM\SOFTWARE\A690Test) ----
+ * Only active while PendingRevert == 1 (set by the operator before a risky
+ * display takeover). BootAttempts is incremented at the very start of
+ * StartDevice (before any hardware work) so a BSOD loop is counted; BootOk
+ * is set to 1 only after StartDevice completes. See a690_watchdog.ps1. */
+#define A690_TEST_KEY L"\\Registry\\Machine\\SOFTWARE\\A690Test"
+#define A690_TRIAL_MAX_ATTEMPTS 2u
+
+static ULONG A690TestGetDword(PWSTR name, ULONG def)
+{
+    RTL_QUERY_REGISTRY_TABLE q[2];
+    ULONG v = def;
+
+    RtlZeroMemory(q, sizeof(q));
+    q[0].Flags = RTL_QUERY_REGISTRY_DIRECT | RTL_QUERY_REGISTRY_TYPECHECK;
+    q[0].Name = name;
+    q[0].EntryContext = &v;
+    q[0].DefaultType = (REG_DWORD << RTL_QUERY_REGISTRY_TYPECHECK_SHIFT) | REG_NONE;
+    q[0].DefaultLength = sizeof(v);
+    if (!NT_SUCCESS(RtlQueryRegistryValues(RTL_REGISTRY_ABSOLUTE, A690_TEST_KEY,
+                                           q, NULL, NULL)))
+        return def;
+    return v;
+}
+
+static VOID A690TestSetDword(PWSTR name, ULONG v)
+{
+    (VOID)RtlWriteRegistryValue(RTL_REGISTRY_ABSOLUTE, A690_TEST_KEY, name,
+                                REG_DWORD, &v, sizeof(v));
+}
 #define A690_NODE_COUNT 1u
 #define A690_APERTURE_ID 1u
 #define A690_APERTURE_SIZE (512u * 1024u * 1024u)
@@ -1464,6 +1495,8 @@ typedef struct _A690_ADAPTER {
     DXGK_START_INFO StartInfo;
     PDEVICE_OBJECT Pdo;
     BOOLEAN Started;
+    BOOLEAN TrialSkip;   /* too many failed trial boots: skip risky init */
+    ULONG TrialAttempt;
 } A690_ADAPTER, *PA690_ADAPTER;
 
 typedef struct _A690_DUMMY {
@@ -1493,6 +1526,21 @@ static NTSTATUS APIENTRY A690StartDevice(PVOID ctx, PDXGK_START_INFO start,
     *sources = 1;   /* display-capable adapter (1 source, 1 child) */
     *children = 1;
     a->Started = TRUE;
+
+    /* Trial accounting: must run before any hardware work. */
+    if (A690TestGetDword(L"PendingRevert", 0) == 1) {
+        ULONG att = A690TestGetDword(L"BootAttempts", 0) + 1;
+        A690TestSetDword(L"BootAttempts", att);
+        A690TestSetDword(L"BootOk", 0);
+        a->TrialAttempt = att;
+        if (att > A690_TRIAL_MAX_ATTEMPTS) {
+            a->TrialSkip = TRUE;
+            A690Log2("trial limit reached, skip risky init", att, 0);
+        } else {
+            A690Log2("trial attempt", att, 0);
+        }
+    }
+
     A690ProbeGpu();
     A690ProbeDpu();
     A690MaybeSmmuIfProbe();
@@ -1502,6 +1550,10 @@ static NTSTATUS APIENTRY A690StartDevice(PVOID ctx, PDXGK_START_INFO start,
     A690MaybeIommuAttachProbe();
     A690MaybeIommuExProbe();
     A690Log2("StartDevice done", a->StartInfo.AdapterLuid.LowPart, 0);
+    if (A690TestGetDword(L"PendingRevert", 0) == 1) {
+        A690TestSetDword(L"BootOk", 1);
+        A690Log2("trial BootOk", a->TrialAttempt, a->TrialSkip);
+    }
     DbgPrint("A690KMD: WDDM adapter started (LUID=%08x:%08x)\n",
              start->AdapterLuid.HighPart, start->AdapterLuid.LowPart);
     return STATUS_SUCCESS;
