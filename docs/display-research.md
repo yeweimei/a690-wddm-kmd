@@ -405,3 +405,23 @@ PHY0 PLL（45 项）：`feedback_divider=0x4e`、`system_muxes=0xc0`、`cmode=0x
 - dispcc 的 DSI 时钟（byte/pixel 源、CBCR 等）计划
 - 面板 Himax HX83121A 初始化命令（cmd mode）来源
 - 真机接管前的安全网（启动尝试计数 + watchdog 自动回滚演练）
+
+## 14. C 阶段实现（3）：dispcc0 的 DSI 时钟计划（`A690DispDsiClocks`）
+
+`ProbeDpu=15` 只读校验 / `16` apply。寄存器（dispcc0，来自 dispcc-sc8280xp.c）实测值：
+
+| 时钟 | CBCR | RCG cfg | div |
+|---|---|---|---|
+| pclk0 / pclk1 | 0x2004 / 0x2008 = 1 | 0x20c4/0x20c8、0x20dc/0x20e0 = `0x100`（src_sel=1 → DSI0 PHY DSICLK，div 0） | — |
+| byte0 / byte1 | 0x2044 / 0x204c = 1 | 0x213c/0x2140、0x2158/0x215c = `0x200`（src_sel=2 → DSI0 PHY BYTECLK，div 0） | — |
+| byte0_intf / byte1_intf | 0x2048 / 0x2050 = 1 | — | 0x2154 / 0x2170 = 1（→ byte/2） |
+| esc0 / esc1 | 0x2054 / 0x2058 = 1 | 0x2174/0x2178、0x218c/0x2190 = `0x000`（TCXO） | — |
+
+- **两个 DSI 的 pclk/byte 源都是 PHY0 的 PLL 输出**（bonded slave 共用 master PLL）✓
+- RCG2 的 hidden div 字段：field 0 = 不分频（`calc_rate`: `if (pre_div) rate /= pre_div+1`）。
+- 实测 `ProbeDpu=15`：全部命中（`dsi clk done 1`）。显示设备 OK，ROOT 设备已清理。
+
+### 下一步
+- 真机接管前的安全网（启动尝试计数 + watchdog 自动回滚 + 演练）
+- 面板 HX83121A 初始化命令（cmd mode）来源
+- 把 `A690DispPowerUp` / `A690DispDsiClocks` / `A690DpuProgram` / `A690DsiProgram` / `A690DsiPhyProgram` 串成真实接管时的初始化序列（目前全是 verify/同值写校验）
