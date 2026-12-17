@@ -15,3 +15,6 @@
 #define A690_GCC_DISPP_PA     0x00127000ULL /* GCC 0x100000 + 0x27000 */
 
 NTSTATUS A690DispPowerUp(BOOLEAN Apply, A690_LOG_FN Log);
+
+/* Verify/program the dispcc0 DSI byte/pclk/esc clock plan (live 60Hz config). */
+NTSTATUS A690DispDsiClocks(BOOLEAN Apply, A690_LOG_FN Log);

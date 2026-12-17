@@ -334,3 +334,108 @@ out:
     Log("disp powerup done", ok, 0);
     return ok ? STATUS_SUCCESS : STATUS_UNSUCCESSFUL;
 }
+
+
+/* ---- DSI clocks (dispcc0) for the 60Hz dual-DSI mode ---- */
+/*
+ * Live values (2026-12-18, QCDX running):
+ *   pclk0/1 cbcr = 1, byte0/1 cbcr = 1, byte0/1_intf cbcr = 1, esc0/1 cbcr = 1
+ *   pclk0/1 rcg cfg = 0x100  (src_sel=1 -> DSI0 PHY DSICLK, divider field 0)
+ *   byte0/1 rcg cfg = 0x200  (src_sel=2 -> DSI0 PHY BYTECLK, divider field 0)
+ *   esc0/1  rcg cfg = 0x000  (src_sel=0 -> TCXO, divider field 0)
+ *   byte0/1 intf div = 1     (divider field 1 -> byte_intf = byte/2)
+ * PHY1 is the bonded slave: both DSI pclk/byte clocks are sourced from PHY0's
+ * PLL outputs (src_sel 1 / 2 on both instances).
+ */
+#define DISPCC_PCLK0_CBCR       0x2004u
+#define DISPCC_PCLK1_CBCR       0x2008u
+#define DISPCC_BYTE0_CBCR       0x2044u
+#define DISPCC_BYTE0_INTF_CBCR  0x2048u
+#define DISPCC_BYTE1_CBCR       0x204cu
+#define DISPCC_BYTE1_INTF_CBCR  0x2050u
+#define DISPCC_ESC0_CBCR        0x2054u
+#define DISPCC_ESC1_CBCR        0x2058u
+#define DISPCC_PCLK0_RCG        0x20c4u
+#define DISPCC_PCLK1_RCG        0x20dcu
+#define DISPCC_BYTE0_RCG        0x213cu
+#define DISPCC_BYTE0_INTF_DIV   0x2154u
+#define DISPCC_BYTE1_RCG        0x2158u
+#define DISPCC_BYTE1_INTF_DIV   0x2170u
+#define DISPCC_ESC0_RCG         0x2174u
+#define DISPCC_ESC1_RCG         0x218cu
+
+#define A690_PCLK_RCG_CFG_DSICLK  0x00000100u /* src_sel=1 (DSI0 PHY DSICLK) */
+#define A690_BYTE_RCG_CFG_BYTECLK 0x00000200u /* src_sel=2 (DSI0 PHY BYTECLK) */
+#define A690_ESC_RCG_CFG_TCXO     0x00000000u /* src_sel=0 (TCXO) */
+#define A690_BYTE_DIV_VAL         0x00000001u /* byte_intf = byte/2 */
+
+NTSTATUS A690DispDsiClocks(BOOLEAN Apply, A690_LOG_FN Log)
+{
+    PHYSICAL_ADDRESS pa;
+    volatile UCHAR *cc = NULL;
+    BOOLEAN ok = TRUE;
+    ULONG v;
+
+    if (!Log)
+        return STATUS_INVALID_PARAMETER;
+
+    pa.QuadPart = A690_DISPCC0_PA;
+    cc = (volatile UCHAR *)MmMapIoSpaceEx(pa, A690_DISPCC0_SIZE,
+                                          PAGE_READWRITE | PAGE_NOCACHE);
+    if (!cc) {
+        Log("dsi clk map failed", 0, 0);
+        return STATUS_UNSUCCESSFUL;
+    }
+
+    Log("dsi clk start", Apply, 0);
+
+    /* branches */
+    ok &= A690BranchOn(cc, DISPCC_PCLK0_CBCR, Apply, "dsi.pclk0_cbcr", Log);
+    ok &= A690BranchOn(cc, DISPCC_PCLK1_CBCR, Apply, "dsi.pclk1_cbcr", Log);
+    ok &= A690BranchOn(cc, DISPCC_BYTE0_CBCR, Apply, "dsi.byte0_cbcr", Log);
+    ok &= A690BranchOn(cc, DISPCC_BYTE0_INTF_CBCR, Apply, "dsi.byte0_intf_cbcr", Log);
+    ok &= A690BranchOn(cc, DISPCC_BYTE1_CBCR, Apply, "dsi.byte1_cbcr", Log);
+    ok &= A690BranchOn(cc, DISPCC_BYTE1_INTF_CBCR, Apply, "dsi.byte1_intf_cbcr", Log);
+    ok &= A690BranchOn(cc, DISPCC_ESC0_CBCR, Apply, "dsi.esc0_cbcr", Log);
+    ok &= A690BranchOn(cc, DISPCC_ESC1_CBCR, Apply, "dsi.esc1_cbcr", Log);
+
+    /* root clocks */
+    ok &= A690RcgSet(cc, DISPCC_PCLK0_RCG, A690_PCLK_RCG_CFG_DSICLK, Apply,
+                     "dsi.pclk0_rcg", Log);
+    ok &= A690RcgSet(cc, DISPCC_PCLK1_RCG, A690_PCLK_RCG_CFG_DSICLK, Apply,
+                     "dsi.pclk1_rcg", Log);
+    ok &= A690RcgSet(cc, DISPCC_BYTE0_RCG, A690_BYTE_RCG_CFG_BYTECLK, Apply,
+                     "dsi.byte0_rcg", Log);
+    ok &= A690RcgSet(cc, DISPCC_BYTE1_RCG, A690_BYTE_RCG_CFG_BYTECLK, Apply,
+                     "dsi.byte1_rcg", Log);
+    ok &= A690RcgSet(cc, DISPCC_ESC0_RCG, A690_ESC_RCG_CFG_TCXO, Apply,
+                     "dsi.esc0_rcg", Log);
+    ok &= A690RcgSet(cc, DISPCC_ESC1_RCG, A690_ESC_RCG_CFG_TCXO, Apply,
+                     "dsi.esc1_rcg", Log);
+
+    /* byte_intf dividers */
+    v = A690Dr(cc, DISPCC_BYTE0_INTF_DIV);
+    if (v != A690_BYTE_DIV_VAL) {
+        ok = FALSE;
+        Log("dsi.byte0_div", v, A690_BYTE_DIV_VAL);
+        if (Apply) {
+            A690Dw(cc, DISPCC_BYTE0_INTF_DIV, A690_BYTE_DIV_VAL);
+        }
+    } else {
+        Log("dsi.byte0_div", v, 0);
+    }
+    v = A690Dr(cc, DISPCC_BYTE1_INTF_DIV);
+    if (v != A690_BYTE_DIV_VAL) {
+        ok = FALSE;
+        Log("dsi.byte1_div", v, A690_BYTE_DIV_VAL);
+        if (Apply) {
+            A690Dw(cc, DISPCC_BYTE1_INTF_DIV, A690_BYTE_DIV_VAL);
+        }
+    } else {
+        Log("dsi.byte1_div", v, 0);
+    }
+
+    MmUnmapIoSpace((PVOID)cc, A690_DISPCC0_SIZE);
+    Log("dsi clk done", ok, 0);
+    return ok ? STATUS_SUCCESS : STATUS_UNSUCCESSFUL;
+}
