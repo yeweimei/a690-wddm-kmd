@@ -278,3 +278,31 @@ KMD 里：`ProbeDpu=5` verify，`6` FORCE write（不 flush），`>=7` 电源 ap
 ### 10.4 下一步
 - SSPP（VIG/DMA）初始配置 + `A690DpuFlush` 实测（仅在接管设备或确认安全后）
 - DSI 控制器 + 5nm PHY（stage C）；面板 Himax HX83121A 初始化命令/时序来源
+
+## 11. B 阶段实现（3）：SSPP 活状态 + 主扫描管道的计划校验
+
+### 11.1 SSPP 活状态 dump（`ProbeDpu=8`，`A690DpuDumpSspp`）
+QCDX 当前活跃的 source pipe（`sspp0..3`=VIG0..3，`sspp4..7`=DMA0..3）：
+
+| pipe | 状态 |
+|---|---|
+| `sspp0` (VIG0, 0x4000) | 左半屏：`src_size=out_size=0xa000320` (800×2560)，`src_xy=out_xy=0`，`src0=C6200000`，`ystride0=0x1900`(6400)，`src_format=0x0237FF`，`unpack=0x03020001`，`op_mode=0x80000000` |
+| `sspp1` (VIG1, 0x6000) | 右半屏：同上但 `src_xy=out_xy=0x320`(800)，同一 `src0=C6200000` |
+| `sspp2..6` | 未用（`src_size=0`，其余为复位值：`op_mode=0x80000000`、`fetch=0x87`、`ubwc_static=0x40000101`、`danger=0xfffff`、`safe=0xfff0`、`qos=1`） |
+| `sspp7` (0x2a000, DMA3 类) | 也活跃：`src_size=out_size=0xa000320`，`src0=0x2080000`、`src1=0x2080000`、`src2/3=0x206C000`，`ystride0=0x19001900`，`ystride1=0x00800080`，`src_format=0x800237FF`(UBWC, fetch_mode=2)，`unpack=0x03010002`(ABGR8888)，`op_mode=0x80000001`(BWC_EN)，`multirect=0x3`（RECT0+RECT1 parallel）。**用途未知**（全屏 800×2560 UBWC，多矩形；暂不复制） |
+
+活跃 pipe 各静态寄存器在**未用 pipe 上也是同样值**（说明是 QCDX 对全部 pipe 的全局初始化，或复位值）：
+`ubwc_static=0x40000101`、`fetch_config=0x87`、`danger_lut=0xfffff`、`safe_lut=0xfff0`、`qos_ctrl=1`、`deci=0`。
+
+### 11.2 像素格式解码（对照 Linux `mdp_format.c` / `dpu_hw_sspp.c`）
+- `src_format=0x0237ff`：interleaved、4 分量 8bpc（bpc 字段=3）、32bpp（bpp-1=3）、`unpack_count=4`、
+  bit8 SRCC3_EN(alpha)、bit17 UNPACK_TIGHT、fetch_mode=0 (linear)。
+- `unpack=0x03020001` → element `{B,G,R,A}={1,0,2,3}` → **ARGB8888**（Linux `INTERLEAVED_RGBA_FMT(ARGB8888)`）。
+- `sspp7` 的 `0x03010002` → ABGR8888（UBWC）。
+- 桌面扫描面 = 1600×2560 线性 ARGB8888（stride 6400），VIG0/VIG1 各取左右 800 像素半屏。
+
+### 11.3 计划校验结果（`A690DpuProgram` 现含 SSPP）
+新增 `A690DpuPlanSspp()`：对 VIG0/VIG1 校验 14 个静态字段（size/xy/stride/format/unpack/op_mode/fetch/lut/qos/ubwc_static/multirect），
+`src0_addr` 动态仅记录。实测 `ProbeDpu=5`：**141/141 命中**（DPU 113 + SSPP 28），differ=0；
+`ProbeDpu=6` FORCE 写：**141 次写入 readback 全 OK**，bad=0；再校验仍 141/141；显示设备 OK，boot 时间未变。
+ROOT 测试设备已清理。
