@@ -355,3 +355,53 @@ Linux 公式：`ha_start = htotal - hsync_start(=hdisplay+hfp) = 80`，`ha_end=3
 ### 12.5 下一步
 - DSI PHY（5nm，dsi_phy_7nm.c 的 8775p cfgs）+ PLL 寄存器计划；DSI 时钟（dispcc DSI0/DSI1 byte/pixel clocks）
 - 面板 Himax HX83121A 初始化命令/时序来源（cmd mode 发送）
+
+## 13. C 阶段实现（2）：DSI PHY（5nm）dump + 计划校验 `A690DsiPhyProgram`
+
+PHY 寄存器映射（dtsi）：PHY 0xAE94400/0xAE96400（DSI 基址 +0x400，size 0x200）、
+lane 阵列 +0x600（5 lane，stride 0x80，各含 cfg0/cfg1/cfg2/test_datapath/pin_swap/lprx_ctrl/tx_dctrl）、
+PLL +0x900（0x280）。Linux 参考：`dsi_phy_7nm.c`（5nm 8775p 用 `DSI_PHY_7NM_QUIRK_V4_2`）+ `dsi_phy.c`（timing calc v4）。
+
+### 13.1 关键发现：QCDX 现在是 60Hz 模式
+- PLL0 `DECIMAL_DIV_START_1=0x14`(20) + `FRAC=0x038402` → vco = 801.75 MHz。
+- `CLK_CFG0=0x31`（bit_clk_div=1、pix_clk_div=3）、`CLK_CFG1=0x31`（DSICLK_SEL=1 → by-2 bit clk）。
+  → bit_clk = 801.75 MHz；pclk = vco/2/3 = **133.625 MHz** → 407 × 5472 × **60.0 Hz**。
+  （之前 §8 假设 120Hz；其实 QCDX 当前跑 60Hz，vfp 2890 是凑 60Hz 的大 vblank。120Hz 还要另算 PLL/timing。）
+- `CLK_CFG1=0x37` for PHY1：`BITCLK_SEL=1` = bonded slave（用外部 PLL，PHY1 自己的 PLL 未启动，寄存器值也不同）。
+- PHY0 `pll_cntrl=1`，PHY1 `pll_cntrl=0`。
+- `CLK_CFG0=0x31` 同时：div_by(bit)=1；`pix_clk_div`=3（one-based）。
+- vco 计算（`dsi_pll_calc_dec_frac`）：`dec = vco*2^18/(2*19.2M) >> 18`，`frac = 余数` → 20/0x38402 ✓。
+
+### 13.2 计划值（`A690DsiPhyProgram`，probe 13 校验/ 14 FORCE 写）
+CMN（PHY0/PHY1 相同，除 per-instance 行）：
+`clk_cfg0=0x31`、`clk_cfg1=0x31(PHY0)/0x37(PHY1)`、`rbuf_ctrl=1`、`vreg_ctrl_0=0x52`、`ctrl_0=0x7f`、
+`ctrl_1=0`、`ctrl_2=0x40`、`ctrl_3=0x04`、`lane_cfg0=0x21`、`lane_cfg1=0x84`、`pll_cntrl=1/0`、
+`dphy_sot=0xb8`、`lane_ctrl0=0x1f`、`timing_0..13 = 0,0x1c,7,7,0x17,0x21,7,7,8,2,4,0,0x18,0x0c`、
+`hstx_str_0=0x88`、`rescode_top=0x03`、`rescode_bot=0x3c`、`lptx_str=0x55`、`vreg_ctrl_1=0x5c`、
+`ctrl_4=0x04`、`ctrl_5=0x01`、`spare10=0`。
+Lane：`cfg0/1=0`、`cfg2=0x0a`（lane4=0x8a）、`lprx_ctrl=3`（lane0）、
+`tx_dctrl={0x40,0x40,0x40,0x44(PHY0)/0x40(PHY1),0x41}`、其余 0。
+PHY0 PLL（45 项）：`feedback_divider=0x4e`、`system_muxes=0xc0`、`cmode=0x10`、`outdiv=0`、
+`decimal_div_start_1=0x14`、`frac low/mid/high=0x02/0x84/0x03`、`pfilt=0x2f`、`ifilt=0x3f`、
+`lockdet=0x40`、`fastlock_control=0x3f`、`core_input_override=0x12`、`pll_digital_timers_two=8`、
+`mash_control=3`、`pll_lock_override=0x80`、`bias_control_1/2=0x40/0x20` 等（详见 `g_A690PhyPllPlan`）。
+
+### 13.3 与 mainline v4.2 quirk 的差异（待 D 阶段复核）
+- `vreg_ctrl_0=0x52`（mainline 在 bit_rate<=1.5G 时写 0x53；live bit_clk 801.75MHz 按理应走 0x53）。
+- `rescode_top/bot=0x03/0x3c`（mainline v4.2 写 0x00/0x39 for >1.5G / 0x3c/0x38 for <=1.5G）。
+- `tx_dctrl` lane3=0x44（mainline 表 `0x46`）。
+- `dphy_sot=0xb8`、`psm_ctrl/rsm_ctrl/vco_tune_map/pll_gain/fastlock_control/band_sel_cal_settings` 等
+  mainline 不写（可能是 QCDX 的默认/标定值）。
+- timing calc v4 用 mainline 公式 + bit_rate=801.75M 算出：clk_trail=8(live 7)、hs_exit=35(live 23)、
+  hs_rqst=5(live 8)、clk_pre=26(live 24)、clk_post=23(live 12) → **QCDX 的 D-PHY timing 公式与 mainline v4 不同**。
+  目前计划直接采用 live 常量；换 120Hz 前必须解决这个公式（或找出 QCDX 的取值法）。
+
+### 13.4 实测（0.0.0.22）
+- `ProbeDpu=13`：**195/195 命中**（differ=0）；
+- `ProbeDpu=14` FORCE 写：195 次写入 readback 全 OK（bad=0），再校验仍 195/195；
+- 显示设备 OK，boot 时间未变；ROOT 测试设备已清理。
+
+### 13.5 下一步
+- dispcc 的 DSI 时钟（byte/pixel 源、CBCR 等）计划
+- 面板 Himax HX83121A 初始化命令（cmd mode）来源
+- 真机接管前的安全网（启动尝试计数 + watchdog 自动回滚演练）
