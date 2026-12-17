@@ -705,6 +705,8 @@ NTSTATUS A690DpuSolidFill(ULONG Color0, ULONG Color1, A690_LOG_FN Log)
     PHYSICAL_ADDRESS pa;
     volatile UCHAR *mdp = NULL;
     A690_DPU_CTX ctx;
+    ULONG v;
+    const ULONG sspp7 = 0x2a000u; /* DMA3 */
 
     if (!Log)
         return STATUS_INVALID_PARAMETER;
@@ -717,46 +719,53 @@ NTSTATUS A690DpuSolidFill(ULONG Color0, ULONG Color1, A690_LOG_FN Log)
         return STATUS_UNSUCCESSFUL;
     }
 
-    /* VIG0 / VIG1: solid fill (format bit22) + constant color.
-     * Linux _dpu_plane_color_fill_pipe(): src_rect = (0,0)-(w,h) and source
-     * addresses zeroed; so src_xy must be 0 for both pipes. */
-    A690DpuWrite(mdp, 0x04000u + SSPP_SRC_FORMAT,
-                 A690DpuRead(mdp, 0x04000u + SSPP_SRC_FORMAT) | (1u << 22));
-    A690DpuWrite(mdp, 0x04000u + 0x08u, 0u);  /* src_xy */
-    A690DpuWrite(mdp, 0x04000u + 0x3cu, Color0);
-    A690DpuWrite(mdp, 0x06000u + SSPP_SRC_FORMAT,
-                 A690DpuRead(mdp, 0x06000u + SSPP_SRC_FORMAT) | (1u << 22));
-    A690DpuWrite(mdp, 0x06000u + 0x08u, 0u);  /* src_xy */
-    A690DpuWrite(mdp, 0x06000u + 0x3cu, Color1);
+    /* Follow QCDX's real layer graph (dumped live 2026-12-18):
+     * DMA3 (sspp7) multirect RECT0+RECT1 at stage 1 -> CTL_LAYER_EXT2 0x00200020;
+     * CTL_LAYER(LM0/LM1) = 0x01000000 (BORDER_OUT only);
+     * LM blend stage1 op = 0x400, const_alpha = 0xff0000.
+     * Put solid fill onto DMA3: format |= SOLID_FILL (bit22), fetch-mode
+     * bits (30:31) cleared, op_mode BWC_EN cleared, addresses zeroed. */
 
-    /* CTL_LAYER: sc8280xp mixers have DPU_MIXER_SOURCESPLIT (PIPES_PER_STAGE=2),
-     * so Linux's dpu_hw_ctl_setup_blendstage puts BOTH pipes of the stage into
-     * the same mixercfg (mix = stage+1 = 2): VIG0 field shift 0, VIG1 field
-     * shift 3 -> 2 | (2<<3) = 0x12, plus BORDER_OUT bit24 -> 0x01000012.
-     * The same stage_cfg is written to both mixers' CTL_LAYER. */
-    A690DpuWrite(mdp, DPU_CTL_OFF + 0x000u, 0x01000012u);
-    A690DpuWrite(mdp, DPU_CTL_OFF + 0x004u, 0x01000012u);
-    A690DpuWrite(mdp, DPU_CTL_OFF + 0x040u, 0u);
-    A690DpuWrite(mdp, DPU_CTL_OFF + 0x044u, 0u);
-    A690DpuWrite(mdp, DPU_CTL_OFF + 0x070u, 0u);
-    A690DpuWrite(mdp, DPU_CTL_OFF + 0x074u, 0u);
-    A690DpuWrite(mdp, DPU_CTL_OFF + 0x0a0u, 0u);
-    A690DpuWrite(mdp, DPU_CTL_OFF + 0x0a4u, 0u);
+    /* rect0 format + color */
+    v = A690DpuRead(mdp, sspp7 + 0x30u) & ~(3u << 30);
+    A690DpuWrite(mdp, sspp7 + 0x30u, v | (1u << 22));
+    A690DpuWrite(mdp, sspp7 + 0x3cu, Color0);
+    /* rect1 format + color */
+    v = A690DpuRead(mdp, sspp7 + 0x174u) & ~(3u << 30);
+    A690DpuWrite(mdp, sspp7 + 0x174u, v | (1u << 22));
+    A690DpuWrite(mdp, sspp7 + 0x180u, Color1);
 
-    /* LM blend config for stage1 (blendstage_base[0] = 0x20):
-     * opaque: blend_op = FG_ALPHA_FG_CONST | BG_ALPHA_BG_CONST = 0x100,
-     * const_alpha = (bg>>8) | ((fg>>8)<<16) = 0xFF0000 (fg=opaque) */
-    A690DpuWrite(mdp, 0x44000u + 0x20u, 0x00000100u); /* LM0 BLEND0_OP */
-    A690DpuWrite(mdp, 0x44000u + 0x24u, 0x00FF0000u); /* LM0 CONST_ALPHA */
-    A690DpuWrite(mdp, 0x45000u + 0x20u, 0x00000100u);
-    A690DpuWrite(mdp, 0x45000u + 0x24u, 0x00FF0000u);
-    Log("solid colors", Color0, Color1);
+    /* clear source addresses: rect0 -> src0/src2, rect1 -> src1/src3 */
+    A690DpuWrite(mdp, sspp7 + 0x14u, 0u);
+    A690DpuWrite(mdp, sspp7 + 0x1cu, 0u);
+    A690DpuWrite(mdp, sspp7 + 0x18u, 0u);
+    A690DpuWrite(mdp, sspp7 + 0x20u, 0u);
+    /* op_mode: clear BWC_EN (bit0) on both rects */
+    A690DpuWrite(mdp, sspp7 + 0x38u,
+                 A690DpuRead(mdp, sspp7 + 0x38u) & ~1u);
+    A690DpuWrite(mdp, sspp7 + 0x17cu,
+                 A690DpuRead(mdp, sspp7 + 0x17cu) & ~1u);
+
+    /* CTL layer graph as QCDX */
+    A690DpuWrite(mdp, DPU_CTL_OFF + 0x000u, 0x01000000u);
+    A690DpuWrite(mdp, DPU_CTL_OFF + 0x004u, 0x01000000u);
+    A690DpuWrite(mdp, DPU_CTL_OFF + 0x070u, 0x00200020u);
+    A690DpuWrite(mdp, DPU_CTL_OFF + 0x074u, 0x00200020u);
+    A690DpuWrite(mdp, DPU_CTL_OFF + 0x0fcu, 0x00000008u); /* fetch_pipe_active=DMA3 */
+
+    /* LM blend stage1 as QCDX */
+    A690DpuWrite(mdp, 0x44000u + 0x20u, 0x00000400u);
+    A690DpuWrite(mdp, 0x44000u + 0x24u, 0x00ff0000u);
+    A690DpuWrite(mdp, 0x45000u + 0x20u, 0x00000400u);
+    A690DpuWrite(mdp, 0x45000u + 0x24u, 0x00ff0000u);
+
+    Log("solid colors(DMA3)", Color0, Color1);
 
     RtlZeroMemory(&ctx, sizeof(ctx));
     ctx.Mdp = mdp;
     ctx.Log = Log;
     ctx.Write = TRUE;
-    A690DpuFlush(&ctx, 0x3u);
+    A690DpuFlush(&ctx, 1u << 25); /* SSPP_DMA3 flush bit */
 
     MmUnmapIoSpace((PVOID)mdp, A690_MDP_SIZE);
     return STATUS_SUCCESS;
