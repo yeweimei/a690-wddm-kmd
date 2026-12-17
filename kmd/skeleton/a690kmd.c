@@ -1421,6 +1421,10 @@ static VOID A690ProbeDpu(VOID)
         A690DpuDumpSspp(A690Log2);
     else if (probe == 12)
         A690DsiDumpPhy(A690Log2);
+    else if (probe == 13)
+        A690DsiPhyProgram(0, A690Log2);
+    else if (probe == 14)
+        A690DsiPhyProgram(A690_DSI_PROG_WRITE | A690_DSI_PROG_FORCE, A690Log2);
     else if (probe == 10)
         A690DsiProgram(0, A690Log2);
     else if (probe == 11)

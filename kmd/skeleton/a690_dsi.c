@@ -448,3 +448,276 @@ out:
         MmUnmapIoSpace((PVOID)dsi0, A690_DSI_SIZE);
     return STATUS_SUCCESS;
 }
+
+
+/* ---------------- DSI PHY (5nm) plan for the live 60Hz mode ---------------- */
+/*
+ * Observed QCDX state (2026-12-17/18):
+ *   PLL0 vco = 801.75 MHz (dec=20, frac=0x38402 at 19.2 MHz ref)
+ *   -> bit_clk = vco / outdiv(1) / bit_clk_div(1) = 801.75 MHz
+ *   -> pclk = pclk_mux(by-2 bit clk) / pix_clk_div(3) = 133.625 MHz
+ *   -> 407 * 5472 * 60 Hz = 133.62 MHz : QCDX runs the panel at 60Hz, not 120.
+ * PHY1 is the bonded slave: clk_cfg1 BITCLK_SEL=1 (external PLL) and its own
+ * PLL is not started. qregisters differ from mainline v4.2 quirk in a few
+ * values (vreg_ctrl_0 0x52, rescode 0x03/0x3c, tx_dctrl lane3) -> the plan
+ * uses the values read back live.
+ */
+
+typedef struct _A690_PHY_VAL {
+    ULONG Off;
+    ULONG Val;
+    const char *Name;
+} A690_PHY_VAL;
+
+/* CMN block offsets relative to the PHY base (+0x400 from DSI base) */
+#define PHY_CMN_CLK_CFG0      0x010u
+#define PHY_CMN_CLK_CFG1      0x014u
+#define PHY_CMN_GLBL_CTRL     0x018u
+#define PHY_CMN_RBUF_CTRL     0x01cu
+#define PHY_CMN_VREG_CTRL_0   0x020u
+#define PHY_CMN_CTRL_0        0x024u
+#define PHY_CMN_CTRL_1        0x028u
+#define PHY_CMN_CTRL_2        0x02cu
+#define PHY_CMN_CTRL_3        0x030u
+#define PHY_CMN_LANE_CFG0     0x034u
+#define PHY_CMN_LANE_CFG1     0x038u
+#define PHY_CMN_PLL_CNTRL     0x03cu
+#define PHY_CMN_DPHY_SOT      0x040u
+#define PHY_CMN_LANE_CTRL0    0x0a0u
+#define PHY_CMN_TIMING_0      0x0b4u
+#define PHY_CMN_HSTX_STR_0    0x0ecu
+#define PHY_CMN_HSTX_STR_1    0x0f0u
+#define PHY_CMN_RESCODE_TOP   0x0f4u
+#define PHY_CMN_RESCODE_BOT   0x0f8u
+#define PHY_CMN_RESCODE_MID   0x0fcu
+#define PHY_CMN_LPTX_STR      0x100u
+#define PHY_CMN_PEMPH_0       0x104u
+#define PHY_CMN_PEMPH_1       0x108u
+#define PHY_CMN_STR_SWI_SEL   0x10cu
+#define PHY_CMN_VREG_CTRL_1   0x110u
+#define PHY_CMN_CTRL_4        0x114u
+#define PHY_CMN_SPARE10       0x1acu
+#define PHY_CMN_CTRL_5        0x1b0u
+
+#define PHY_LANE_BASE         0x600u
+#define PHY_LANE_STRIDE       0x80u
+#define PHY_PLL_BASE          0x900u
+
+static VOID A690PhyCheckF(A690_DSI_CTX *c, ULONG off, ULONG want, ULONG mask,
+                          const char *fmt, ...)
+{
+    char nm[64];
+    va_list args;
+
+    va_start(args, fmt);
+    RtlStringCbVPrintfA(nm, sizeof(nm), fmt, args);
+    va_end(args);
+    A690DsiCheck(c, nm, off, want, mask);
+}
+
+static VOID A690PhyInfoF(A690_DSI_CTX *c, ULONG off, const char *fmt, ...)
+{
+    char nm[64];
+    va_list args;
+
+    va_start(args, fmt);
+    RtlStringCbVPrintfA(nm, sizeof(nm), fmt, args);
+    va_end(args);
+    A690DsiInfo(c, nm, off);
+}
+
+/* CMN plan shared by PHY0 and PHY1 (timing: 60Hz mode, bit_clk 801.75 MHz) */
+static const A690_PHY_VAL g_A690PhyCmnPlan[] = {
+    { PHY_CMN_CLK_CFG0, 0x31u, "clk_cfg0" },
+    { PHY_CMN_GLBL_CTRL, 0x00u, "glbl_ctrl" },
+    { PHY_CMN_RBUF_CTRL, 0x01u, "rbuf_ctrl" },
+    { PHY_CMN_VREG_CTRL_0, 0x52u, "vreg_ctrl_0" },
+    { PHY_CMN_CTRL_0, 0x7fu, "ctrl_0" },
+    { PHY_CMN_CTRL_1, 0x00u, "ctrl_1" },
+    { PHY_CMN_CTRL_2, 0x40u, "ctrl_2" },
+    { PHY_CMN_CTRL_3, 0x04u, "ctrl_3" },
+    { PHY_CMN_LANE_CFG0, 0x21u, "lane_cfg0" },
+    { PHY_CMN_LANE_CFG1, 0x84u, "lane_cfg1" },
+    { PHY_CMN_DPHY_SOT, 0xb8u, "dphy_sot" },
+    { PHY_CMN_LANE_CTRL0, 0x1fu, "lane_ctrl0" },
+    { PHY_CMN_TIMING_0, 0x00u, "timing_0" },
+    { PHY_CMN_TIMING_0 + 0x04u, 0x1cu, "timing_1" },  /* clk_zero */
+    { PHY_CMN_TIMING_0 + 0x08u, 0x07u, "timing_2" },  /* clk_prepare */
+    { PHY_CMN_TIMING_0 + 0x0cu, 0x07u, "timing_3" },  /* clk_trail */
+    { PHY_CMN_TIMING_0 + 0x10u, 0x17u, "timing_4" },  /* hs_exit */
+    { PHY_CMN_TIMING_0 + 0x14u, 0x21u, "timing_5" },  /* hs_zero */
+    { PHY_CMN_TIMING_0 + 0x18u, 0x07u, "timing_6" },  /* hs_prepare */
+    { PHY_CMN_TIMING_0 + 0x1cu, 0x07u, "timing_7" },  /* hs_trail */
+    { PHY_CMN_TIMING_0 + 0x20u, 0x08u, "timing_8" },  /* hs_rqst */
+    { PHY_CMN_TIMING_0 + 0x24u, 0x02u, "timing_9" },
+    { PHY_CMN_TIMING_0 + 0x28u, 0x04u, "timing_10" },
+    { PHY_CMN_TIMING_0 + 0x2cu, 0x00u, "timing_11" },
+    { PHY_CMN_TIMING_0 + 0x30u, 0x18u, "timing_12" }, /* clk_pre */
+    { PHY_CMN_TIMING_0 + 0x34u, 0x0cu, "timing_13" }, /* clk_post */
+    { PHY_CMN_HSTX_STR_0, 0x88u, "hstx_str_0" },
+    { PHY_CMN_HSTX_STR_1, 0x00u, "hstx_str_1" },
+    { PHY_CMN_RESCODE_TOP, 0x03u, "rescode_top" },
+    { PHY_CMN_RESCODE_BOT, 0x3cu, "rescode_bot" },
+    { PHY_CMN_RESCODE_MID, 0x00u, "rescode_mid" },
+    { PHY_CMN_LPTX_STR, 0x55u, "lptx_str" },
+    { PHY_CMN_PEMPH_0, 0x00u, "pemph_0" },
+    { PHY_CMN_PEMPH_1, 0x00u, "pemph_1" },
+    { PHY_CMN_STR_SWI_SEL, 0x00u, "str_swi_sel" },
+    { PHY_CMN_VREG_CTRL_1, 0x5cu, "vreg_ctrl_1" },
+    { PHY_CMN_CTRL_4, 0x04u, "ctrl_4" },
+    { PHY_CMN_SPARE10, 0x00u, "spare10" },
+    { PHY_CMN_CTRL_5, 0x01u, "ctrl_5" },
+};
+
+/* PLL plan (PHY0 only; 801.75 MHz VCO as programmed by QCDX) */
+static const A690_PHY_VAL g_A690PhyPllPlan[] = {
+    { 0x004u, 0x03u, "analog_ctrl_two" },
+    { 0x008u, 0x3fu, "int_loop_settings" },
+    { 0x018u, 0x01u, "analog_ctrl_five" },
+    { 0x01cu, 0x80u, "int_loop_ctrl" },
+    { 0x020u, 0x00u, "dsm_divider" },
+    { 0x024u, 0x4eu, "feedback_divider" },
+    { 0x028u, 0xc0u, "system_muxes" },
+    { 0x02cu, 0x00u, "freq_update_overrides" },
+    { 0x030u, 0x10u, "cmode" },
+    { 0x034u, 0x20u, "psm_ctrl" },
+    { 0x038u, 0x10u, "rsm_ctrl" },
+    { 0x03cu, 0x02u, "vco_tune_map" },
+    { 0x040u, 0x1cu, "pll_cntrl" },
+    { 0x044u, 0x40u, "calibration_settings" },
+    { 0x050u, 0x20u, "band_sel_cal_settings" },
+    { 0x058u, 0xffu, "band_sel_max" },
+    { 0x068u, 0xbau, "band_sel_cal_settings_three" },
+    { 0x090u, 0x2fu, "pfilt" },
+    { 0x094u, 0x3fu, "ifilt" },
+    { 0x0a4u, 0x40u, "lockdet" },
+    { 0x0a8u, 0x00u, "outdiv" },
+    { 0x0acu, 0x3fu, "fastlock_control" },
+    { 0x0b8u, 0x00u, "core_override" },
+    { 0x0bcu, 0x12u, "core_input_override" },
+    { 0x0c4u, 0x08u, "pll_digital_timers" },
+    { 0x0c8u, 0x08u, "pll_digital_timers_two" },
+    { 0x0ccu, 0x41u, "decimal_div_start" },
+    { 0x0e0u, 0x14u, "decimal_div_start_1" },   /* dec = 20 */
+    { 0x0e4u, 0x02u, "frac_div_start_low_1" },
+    { 0x0e8u, 0x84u, "frac_div_start_mid_1" },
+    { 0x0ecu, 0x03u, "frac_div_start_high_1" },  /* frac = 0x38402 */
+    { 0x100u, 0x03u, "mash_control" },
+    { 0x150u, 0x00u, "ssc_control" },
+    { 0x158u, 0x30u, "pll_lockdet_rate_1" },
+    { 0x160u, 0x0au, "pll_prop_gain_rate_1" },
+    { 0x168u, 0xc0u, "pll_band_sel_rate_1" },
+    { 0x170u, 0x82u, "pll_int_gain_ifilt_band_1" },
+    { 0x178u, 0x4cu, "pll_fl_int_gain_pfilt_band_1" },
+    { 0x190u, 0x80u, "pll_lock_override" },
+    { 0x194u, 0x01u, "pll_lock_delay" },
+    { 0x19cu, 0x00u, "clock_inverters" },
+    { 0x1a4u, 0x40u, "bias_control_1" },
+    { 0x1a8u, 0x20u, "bias_control_2" },
+    { 0x1b0u, 0x51u, "common_status_one" }, /* read-only status in live? skip? */
+};
+
+static VOID A690DsiPhyPlanOne(A690_DSI_CTX *c, ULONG inst, volatile UCHAR *base)
+{
+    ULONG k, i;
+
+    c->Dsi = base; /* A690DsiCheck reads c->Dsi + off; use absolute offsets */
+
+    for (k = 0; k < A690_ARRAY_SIZE(g_A690PhyCmnPlan); k++) {
+        A690PhyCheckF(c, 0x400u + g_A690PhyCmnPlan[k].Off,
+                      g_A690PhyCmnPlan[k].Val, 0xffffffffu,
+                      "phy%u.%s", inst, g_A690PhyCmnPlan[k].Name);
+    }
+    /* per-instance CMN: clk_cfg1 (PHY1 slave: BITCLK_SEL=1) and pll_cntrl */
+    A690PhyCheckF(c, 0x400u + PHY_CMN_CLK_CFG1, inst ? 0x37u : 0x31u,
+                  0xffffffffu, "phy%u.clk_cfg1", inst);
+    A690PhyCheckF(c, 0x400u + PHY_CMN_PLL_CNTRL, inst ? 0x00u : 0x01u,
+                  0xffffffffu, "phy%u.pll_cntrl", inst);
+
+    /* lanes: 5 x 0x80 stride */
+    for (i = 0; i < 5; i++) {
+        ULONG lb = 0x600u + i * 0x80u;
+        ULONG tx = 0x40u;
+        if (inst == 0 && i == 3)
+            tx = 0x44u;
+        if (i == 4)
+            tx = 0x41u;
+        A690PhyCheckF(c, lb + 0x00u, 0u, 0xffffffffu, "phy%u.lane%u.cfg0", inst, i);
+        A690PhyCheckF(c, lb + 0x04u, 0u, 0xffffffffu, "phy%u.lane%u.cfg1", inst, i);
+        A690PhyCheckF(c, lb + 0x08u, i == 4 ? 0x8au : 0x0au, 0xffffffffu,
+                      "phy%u.lane%u.cfg2", inst, i);
+        A690PhyCheckF(c, lb + 0x0cu, 0u, 0xffffffffu,
+                      "phy%u.lane%u.test_datapath", inst, i);
+        A690PhyCheckF(c, lb + 0x10u, 0u, 0xffffffffu,
+                      "phy%u.lane%u.pin_swap", inst, i);
+        A690PhyCheckF(c, lb + 0x14u, i == 0 ? 3u : 0u, 0xffffffffu,
+                      "phy%u.lane%u.lprx_ctrl", inst, i);
+        A690PhyCheckF(c, lb + 0x18u, tx, 0xffffffffu,
+                      "phy%u.lane%u.tx_dctrl", inst, i);
+    }
+
+    /* PLL0 plan only for PHY0; PHY1's own PLL is not running (slave) */
+    if (inst == 0) {
+        for (k = 0; k < A690_ARRAY_SIZE(g_A690PhyPllPlan); k++) {
+            A690PhyCheckF(c, 0x900u + g_A690PhyPllPlan[k].Off,
+                          g_A690PhyPllPlan[k].Val, 0xffffffffu,
+                          "phy%u.pll.%s", inst, g_A690PhyPllPlan[k].Name);
+        }
+        A690PhyInfoF(c, 0x900u + 0x1b0u, "phy%u.pll.common_status_one(dyn)", inst);
+    } else {
+        A690PhyInfoF(c, 0x900u + 0x0e0u, "phy%u.pll.decimal_div_start_1(info)", inst);
+        A690PhyInfoF(c, 0x900u + 0x090u, "phy%u.pll.pfilt(info)", inst);
+    }
+
+    /* dynamic status */
+    A690PhyInfoF(c, 0x400u + 0x140u, "phy%u.phy_status(dyn)", inst);
+    A690PhyInfoF(c, 0x400u + 0x148u, "phy%u.lane_status0(dyn)", inst);
+    A690PhyInfoF(c, 0x400u + 0x14cu, "phy%u.lane_status1(dyn)", inst);
+}
+
+NTSTATUS A690DsiPhyProgram(ULONG Flags, A690_LOG_FN Log)
+{
+    PHYSICAL_ADDRESS pa;
+    volatile UCHAR *dsi0 = NULL, *dsi1 = NULL;
+    A690_DSI_CTX ctx;
+    BOOLEAN ok;
+
+    if (!Log)
+        return STATUS_INVALID_PARAMETER;
+
+    pa.QuadPart = A690_DSI0_PA;
+    dsi0 = (volatile UCHAR *)MmMapIoSpaceEx(pa, A690_DSI_SIZE,
+                                            PAGE_READWRITE | PAGE_NOCACHE);
+    pa.QuadPart = A690_DSI1_PA;
+    dsi1 = (volatile UCHAR *)MmMapIoSpaceEx(pa, A690_DSI_SIZE,
+                                            PAGE_READWRITE | PAGE_NOCACHE);
+    if (!dsi0 || !dsi1) {
+        Log("phy program map failed", (ULONG_PTR)(dsi0 != NULL),
+            (ULONG_PTR)(dsi1 != NULL));
+        ok = FALSE;
+        goto out;
+    }
+
+    RtlZeroMemory(&ctx, sizeof(ctx));
+    ctx.Log = Log;
+    ctx.Write = (Flags & A690_DSI_PROG_WRITE) != 0;
+    ctx.Force = (Flags & A690_DSI_PROG_FORCE) != 0;
+
+    Log("phy program", Flags, 0);
+
+    A690DsiPhyPlanOne(&ctx, 0, dsi0);
+    A690DsiPhyPlanOne(&ctx, 1, dsi1);
+
+    Log("phy plan result", ctx.Match, (ctx.Differ << 16) | ctx.Written);
+    Log("phy plan bad", ctx.Bad, Flags);
+
+    ok = (ctx.Differ == 0 && ctx.Bad == 0) ||
+         (ctx.Write && ctx.Bad == 0);
+
+out:
+    if (dsi1)
+        MmUnmapIoSpace((PVOID)dsi1, A690_DSI_SIZE);
+    if (dsi0)
+        MmUnmapIoSpace((PVOID)dsi0, A690_DSI_SIZE);
+    return ok ? STATUS_SUCCESS : STATUS_UNSUCCESSFUL;
+}

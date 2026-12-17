@@ -30,3 +30,6 @@ NTSTATUS A690DsiProgram(ULONG Flags, A690_LOG_FN Log);
 
 /* Read-only dump of DSI PHY (CMN + 5 lanes + PLL) for both instances. */
 NTSTATUS A690DsiDumpPhy(A690_LOG_FN Log);
+
+/* Verify (Flags=0) or program the DSI PHY plan for the current 60Hz mode. */
+NTSTATUS A690DsiPhyProgram(ULONG Flags, A690_LOG_FN Log);
