@@ -69,3 +69,27 @@ MateBook E Go 2023 的主屏就是 **双 DSI + DSC 1.1，1600×2560@120Hz**。
 - 参考代码（Linux msm、elish）用于**行为对照**，不直接复制 GPL/AGPL 代码；自研 KMD 的 C 代码按 WDK 风格独立实现。
 - SC8280XP 的 DSI PHY 在 dts 写 5nm，对应驱动在 dsi_phy_7nm.c（配置在 7nm 文件里的 5nm 变体）。
 - MateBook E Go 2023 面板时序（Himax HX83121A）仍需找数据来源，这是阶段 C/D 的前置。
+
+## 5. dpu_kms_hw_init 的顺序（对照我们要在 KMD 里复刻的步骤）
+来自 `disp/dpu1/dpu_kms.c::dpu_kms_hw_init`：
+1. `pm_runtime_resume_and_get`（上电）
+2. `readl_relaxed(mmio + 0x0)` 读 **DPU hardware revision**（MDP version）
+3. `of_device_get_match_data` → catalog（`catalog/dpu_8_0_sc8280xp.h`）
+4. `_dpu_kms_mmu_init`（SMMU）+ `qcom_ubwc_config_get_data`
+5. `dpu_rm_init`（资源管理）
+6. `dpu_hw_mdptop_init`（MDP 顶层）
+7. `dpu_hw_vbif_init`（VBIF/QOS）
+8. `dpu_core_perf_init`
+9. `dpu_hw_intr_init`
+10. `_dpu_kms_drm_obj_init`（CRTC/plane/encoder/connector）
+11. `dpu_vbif_init_memtypes`
+
+## 6. 电源/时钟/中断/IOMMU（dts 确认）
+- MDSS 电源域：`dispcc0 MDSS_GDSC`（display clock controller 的 GDSC）
+- MDP 电源域：`rpmhpd SC8280XP_MMCX`
+- 复位：`dispcc0 DISP_CC_MDSS_CORE_BCR`
+- 时钟：GCC_DISP_AHB_CLK、dispcc0 MDSS_AHB_CLK、MDSS_MDP_CLK、MDSS_VSYNC_CLK(19.2MHz)、bus HF/SF AXI
+- 中断：mdss0 GIC_SPI 83；DPU 用 mdss0 的 interrupt-controller（`#interrupt-cells=1`）
+- IOMMU：**显示走 `apps_smmu` sid `0x402`**（注意：不是 GPU SMMU 0x03DA0000）
+- Interconnect：`mmss_noc MDP0/MDP1 → EBI1`
+- MDP 寄存器窗：`0x0AE01000 len 0x8f000`（mdp）、`0x0AEB0000 len 0x3000`（vbif）
