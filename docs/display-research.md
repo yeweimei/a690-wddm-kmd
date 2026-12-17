@@ -425,3 +425,31 @@ PHY0 PLL（45 项）：`feedback_divider=0x4e`、`system_muxes=0xc0`、`cmode=0x
 - 真机接管前的安全网（启动尝试计数 + watchdog 自动回滚 + 演练）
 - 面板 HX83121A 初始化命令（cmd mode）来源
 - 把 `A690DispPowerUp` / `A690DispDsiClocks` / `A690DpuProgram` / `A690DsiProgram` / `A690DsiPhyProgram` 串成真实接管时的初始化序列（目前全是 verify/同值写校验）
+
+## 15. 接管安全网：trial 启动计数 + watchdog v3
+
+之前 watchdog v2 只在 `PendingRevert=1` 时工作（60s 检查 PnP 状态 → 5 分钟无条件回滚），缺"BSOD 循环"防护。
+新增：
+
+### 15.1 KMD 侧（`A690StartDevice`）
+- 仅当 `HKLM\SOFTWARE\A690Test\PendingRevert == 1`（operator 设置的 trial 标志）时生效：
+  - StartDevice 一进来（**碰硬件之前**）：`BootAttempts++`、`BootOk=0`；
+  - `BootAttempts > 2` → `a->TrialSkip = TRUE`（日志 `trial limit reached, skip risky init`，后续 risk 初始化要检查它）；
+  - StartDevice 正常结束时 `BootOk=1`（日志 `trial BootOk <attempt> <skip>`）。
+- 复位/清理：`PendingRevert=0` 即完全不参与（ROOT 测试设备日常验证不受影响）。
+
+### 15.2 测试机 watchdog v3（`a690_watchdog.ps1`，AtStartup SYSTEM）
+在 v2 基础上加：60s 后读 `BootAttempts/BootOk` —— `attempts > 2` 直接 `Revert()`（不等 5 分钟）；
+其余逻辑不变（`a690kmd` 绑定但 PnP problem≠0 → fast revert；service 不是 a690kmd → 清 flag 退出；
+5 分钟仍 PendingRevert=1 且 service=a690kmd → 无条件 revert）。
+
+### 15.3 实测（ROOT 测试设备模拟，2026-12-18 00:5x）
+- `PendingRevert=1` + 装 ROOT 设备 → 日志 `trial attempt 1` + `trial BootOk 1 0`，注册表 `BootAttempts=1 BootOk=1` ✓
+- 预置 `BootAttempts=2` 再装 → 尝试 3、4：日志 `trial limit reached, skip risky init 3/4` + `trial BootOk ... 1`（skip=1）✓
+- 复位 `PendingRevert/BootAttempts/BootOk=0`，ROOT 设备已清理。
+- 说明：ROOT 设备一次 install 会触发两次 StartDevice，所以计数会跳 2 —— 真实 ACPI 设备每次启动应只 +1（待真机验证）。
+
+### 15.4 接管步骤（草案）
+1. 设 `PendingRevert=1`、`Parameters\BringUp=1`；2. `devcon update a690kmd.inf ACPI\VEN_QCOM&DEV_0636`；
+3. 重启 → 我们的 KMD 接管并跑 `A690DisplayBringUp` → SSH 看 `a690kmd.log`；
+4. 成功（driver 起来、不黑）→ 清 `PendingRevert`；失败/黑屏 → 60s~5min watchdog 自动 revert 回 QCDX。
