@@ -1168,13 +1168,28 @@ static const A690_REG_ENTRY g_A690IntfRegs[] = {
     { 0x25c, "intf_mux" },
 };
 
-/* dpu_hw_dsc.c offsets; block base 0x80000, encoder sub-blocks +0x100/+0x200 */
-static const A690_REG_ENTRY g_A690DscRegs[] = {
-    { 0x000, "common_mode" }, { 0x004, "enc" }, { 0x008, "picture" },
-    { 0x00c, "slice" }, { 0x010, "chunk_size" }, { 0x014, "delay" },
-    { 0x018, "scale_initial" }, { 0x024, "first_line_bpg_offset" },
-    { 0x028, "bpg_offset" }, { 0x02c, "dsc_offset" }, { 0x030, "flatness" },
-    { 0x034, "rc_model_size" }, { 0x038, "rc" },
+/* DPU 8.0 (mdss_ver >= 7) uses the DSC 1.2 hw block (dpu_hw_dsc_1_2.c):
+ * DCE base 0x80000; encoder sub-blocks +0x100 (DSC_0) / +0x200 (DSC_1);
+ * control sub-blocks +0xF00 / +0xF80. */
+static const A690_REG_ENTRY g_A690DscEncRegs[] = {
+    { 0x00, "df_ctrl" }, { 0x04, "general_status" }, { 0x08, "hslice_status" },
+    { 0x0c, "out_status" }, { 0x10, "int_stat" }, { 0x14, "int_clr" },
+    { 0x18, "int_mask" }, { 0x30, "main_conf" }, { 0x34, "picture_size" },
+    { 0x38, "slice_size" }, { 0x3c, "misc_size" }, { 0x40, "hrd_delays" },
+    { 0x44, "rc_scale" }, { 0x48, "rc_scale_inc_dec" }, { 0x4c, "rc_offsets_1" },
+    { 0x50, "rc_offsets_2" }, { 0x54, "rc_offsets_3" }, { 0x58, "rc_offsets_4" },
+    { 0x5c, "flatness_qp" }, { 0x60, "rc_model_size" }, { 0x64, "rc_config" },
+    { 0x68, "rc_buf_thresh_0" }, { 0x6c, "rc_buf_thresh_1" },
+    { 0x70, "rc_buf_thresh_2" }, { 0x74, "rc_buf_thresh_3" },
+    { 0x78, "rc_min_qp_0" }, { 0x7c, "rc_min_qp_1" }, { 0x80, "rc_min_qp_2" },
+    { 0x84, "rc_max_qp_0" }, { 0x88, "rc_max_qp_1" }, { 0x8c, "rc_max_qp_2" },
+    { 0x90, "rc_bpg_offsets_0" }, { 0x94, "rc_bpg_offsets_1" },
+    { 0x98, "rc_bpg_offsets_2" },
+};
+
+static const A690_REG_ENTRY g_A690DscCtlRegs[] = {
+    { 0x00, "dsc_ctl" }, { 0x04, "dsc_cfg" }, { 0x08, "data_in_swap" },
+    { 0x0c, "clk_ctrl" },
 };
 
 static const A690_REG_ENTRY g_A690VbifRegs[] = {
@@ -1272,12 +1287,18 @@ static VOID A690DumpMdssSet(const A690_MDSS_SET *set)
         A690DumpRegTable(pfx, mdp + 0x35000u, g_A690IntfRegs, A690_ARRAY_SIZE(g_A690IntfRegs));
         RtlStringCbPrintfA(pfx, sizeof(pfx), "%s.intf2", set->Name);
         A690DumpRegTable(pfx, mdp + 0x36000u, g_A690IntfRegs, A690_ARRAY_SIZE(g_A690IntfRegs));
-        RtlStringCbPrintfA(pfx, sizeof(pfx), "%s.dsc0", set->Name);
-        A690DumpRegTable(pfx, mdp + 0x80000u + 0x100u, g_A690DscRegs,
-                         A690_ARRAY_SIZE(g_A690DscRegs));
-        RtlStringCbPrintfA(pfx, sizeof(pfx), "%s.dsc1", set->Name);
-        A690DumpRegTable(pfx, mdp + 0x80000u + 0x200u, g_A690DscRegs,
-                         A690_ARRAY_SIZE(g_A690DscRegs));
+        RtlStringCbPrintfA(pfx, sizeof(pfx), "%s.dsc0e", set->Name);
+        A690DumpRegTable(pfx, mdp + 0x80000u + 0x100u, g_A690DscEncRegs,
+                         A690_ARRAY_SIZE(g_A690DscEncRegs));
+        RtlStringCbPrintfA(pfx, sizeof(pfx), "%s.dsc1e", set->Name);
+        A690DumpRegTable(pfx, mdp + 0x80000u + 0x200u, g_A690DscEncRegs,
+                         A690_ARRAY_SIZE(g_A690DscEncRegs));
+        RtlStringCbPrintfA(pfx, sizeof(pfx), "%s.dsc0c", set->Name);
+        A690DumpRegTable(pfx, mdp + 0x80000u + 0xf00u, g_A690DscCtlRegs,
+                         A690_ARRAY_SIZE(g_A690DscCtlRegs));
+        RtlStringCbPrintfA(pfx, sizeof(pfx), "%s.dsc1c", set->Name);
+        A690DumpRegTable(pfx, mdp + 0x80000u + 0xf80u, g_A690DscCtlRegs,
+                         A690_ARRAY_SIZE(g_A690DscCtlRegs));
     }
     if (vbif) {
         RtlStringCbPrintfA(pfx, sizeof(pfx), "%s.vbif", set->Name);
