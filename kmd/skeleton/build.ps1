@@ -325,7 +325,12 @@ if (-not (Test-Path -LiteralPath $rcExe)) {
     throw "rc.exe was not found: $rcExe"
 }
 Write-Host "Compiling a690umd.rc"
-& $rcExe /nologo /fo $umdRes $umdRc
+$rcIncArgs = @(
+    "/I$(Join-Path $sdkInclude 'um')",
+    "/I$(Join-Path $sdkInclude 'shared')",
+    "/I$(Join-Path $wdkInclude 'shared')"
+)
+& $rcExe /nologo @rcIncArgs /fo $umdRes $umdRc
 if ($LASTEXITCODE -ne 0) {
     throw "rc.exe failed on a690umd.rc with exit code $LASTEXITCODE"
 }
