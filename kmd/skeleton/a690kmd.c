@@ -1489,6 +1489,23 @@ static NTSTATUS APIENTRY A690QueryDeviceDescriptor(PVOID ctx, ULONG childUid,
     return STATUS_MONITOR_NO_DESCRIPTOR;
 }
 
+/* WDDM 2.1+ required display DDI: report static per-monitor link capabilities.
+ * dxgkrnl's DXGMONITOR::_UpdateLinkInfo calls this during start (via
+ * KernelDriver::UpdateMonitorLinkInfo); missing -> STATUS_NOT_SUPPORTED ->
+ * DpiFdoInvalidateChildRelations -> DpiFdoCreateRelatedObjectsFailed (reason 11). */
+static NTSTATUS APIENTRY A690UpdateMonitorLinkInfo(HANDLE hAdapter,
+    DXGKARG_UPDATEMONITORLINKINFO *p)
+{
+    UNREFERENCED_PARAMETER(hAdapter);
+    A690Log2("UpdateMonitorLinkInfo target", p ? p->VideoPresentTargetId : 0, 0);
+    if (!p)
+        return STATUS_INVALID_PARAMETER;
+    /* keep OS-provided UsageHints; report no optional capabilities */
+    p->MonitorLinkInfo.Capabilities.Value = 0;
+    p->MonitorLinkInfo.DitheringSupport.Value = 0;
+    return STATUS_SUCCESS;
+}
+
 static NTSTATUS APIENTRY A690SetPowerState(PVOID ctx, ULONG uid,
                                            DEVICE_POWER_STATE state,
                                            POWER_ACTION action)
@@ -2291,6 +2308,7 @@ DriverEntry(
     init.DxgkDdiSetPointerShape = A690SetPointerShape;
     init.DxgkDdiQueryChildStatus = A690QueryChildStatus;
     init.DxgkDdiQueryDeviceDescriptor = A690QueryDeviceDescriptor;
+    init.DxgkDdiUpdateMonitorLinkInfo = A690UpdateMonitorLinkInfo;
     init.DxgkDdiSetPowerState = A690SetPowerState;
     init.DxgkDdiNotifyAcpiEvent = A690NotifyAcpiEvent;
     init.DxgkDdiResetDevice = A690ResetDevice;
