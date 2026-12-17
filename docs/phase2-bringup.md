@@ -399,3 +399,19 @@
   - 给 display DDI 都加了日志；加了 QueryInterface GUID 日志；elish 的 QueryInterface 也是全部 NOT_SUPPORTED（不是主因）。
 - 未解决：`DpiFdoCreateRelatedObjects` 里哪个调用得到 NOT_SUPPORTED。候选：QueryInterface 里其它 GUID
   （7D1788D3-92DB-4E8B-…、94BB3993-…）、child descriptor 细节（InterfaceTechnology 未设等）、或 dxgkrnl 内部对象创建。
+
+## 2026-12-17 10:0x–10:1x：DpiFdoCreateRelatedObjectsFailed 排查（仍未解）
+
+- 该失败（549, reason=11, status=STATUS_NOT_SUPPORTED）发生在 `RecommendMonitorModes` 成功返回之后；
+  之后没有任何 KMD DDI 被调用（已给 display-related DDI 全加日志）。
+- 已试过/已排除：
+  - QueryInterface 对 DSI 已 grant（`QueryInterface DSI granted`），elish 对 QueryInterface 也是全部 NOT_SUPPORTED；
+  - QueryChildRelations 的 child output caps 已按 elish 填：InterfaceTechnology=D3DKMDT_VOT_INTERNAL、
+    MonitorOrientationAwareness=D3DKMDT_MOA_NONE、SupportsSdtvModes=FALSE → 失败不变；
+  - QAI 全部被问到的类型都已应答（16/20 等）；RecommendMonitorModes create/add 都返回 0。
+- `StartAdapter_*` reason 枚举顺序（从 dxgkrnl 字符串）：…10 DpiFdoConnectInterruptFailed / 11 DpiFdoCreateRelatedObjectsFailed /
+  12 DpiFeatureStartDeviceFailed / 13 DpiGetDevicePropertyStringFailed / 14 FdoIsNotAPostDevice / 15 DpiFdoEnumChildDevicesFailed /
+  … 20 PostDeviceIsRenderOnly /…（之前失败在 20；现在有 child 后改为失败在 11）。
+- 两个未被识别的 QueryInterface GUID（dxgkrnl 内）：`7d1788d3-92db-4e8b-8e85-6cc56d87f1cc`、`94bb3993-c6c3-4da7-8949-a1138232e759`（未在 WDK 头里找到定义）。
+- 下一步：逆向 dxgkrnl 里 DpiFdoCreateRelatedObjects 的实现（需要判定它依赖哪个 DDI/接口返回 NOT_SUPPORTED），
+  或继续对照 elish 的 display 实现（它还没被问到的 VidPN DDI 之后才走到）。
