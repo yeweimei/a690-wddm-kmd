@@ -1076,6 +1076,66 @@ static VOID A690ProbeGpu(VOID)
     A690Log2("gpu probe done", 1, 0);
 }
 
+/*
+ * Read-only display (MDSS/DPU) probe, gated by Parameters\ProbeDpu (one-shot).
+ * SC8280XP addresses from sc8280xp.dtsi:
+ *   mdss0 0x0AE00000 (0x1000), mdp 0x0AE01000 (0x8f000), vbif 0x0AEB0000 (0x3000)
+ * dpu_kms.c reads the DPU hardware revision at mmio + 0x0.
+ */
+#define A690_DPU_MDSS_PA 0x0AE00000ULL
+#define A690_DPU_MDP_PA  0x0AE01000ULL
+#define A690_DPU_VBIF_PA 0x0AEB0000ULL
+
+static VOID A690ProbeDpu(VOID)
+{
+    RTL_QUERY_REGISTRY_TABLE q[2];
+    ULONG probe = 0;
+    PHYSICAL_ADDRESS pa;
+    PUCHAR mdp = NULL, mdss = NULL;
+
+    RtlZeroMemory(q, sizeof(q));
+    q[0].Flags = RTL_QUERY_REGISTRY_DIRECT | RTL_QUERY_REGISTRY_TYPECHECK;
+    q[0].Name = L"ProbeDpu";
+    q[0].EntryContext = &probe;
+    q[0].DefaultType = (REG_DWORD << RTL_QUERY_REGISTRY_TYPECHECK_SHIFT) | REG_NONE;
+    if (!NT_SUCCESS(RtlQueryRegistryValues(
+            RTL_REGISTRY_ABSOLUTE,
+            L"\\Registry\\Machine\\SYSTEM\\CurrentControlSet\\Services\\a690kmd\\Parameters",
+            q, NULL, NULL)) || probe == 0) {
+        return;
+    }
+    /* one-shot: consume the flag BEFORE touching hardware */
+    {
+        ULONG zero = 0;
+        (VOID)RtlWriteRegistryValue(
+            RTL_REGISTRY_ABSOLUTE,
+            L"\\Registry\\Machine\\SYSTEM\\CurrentControlSet\\Services\\a690kmd\\Parameters",
+            L"ProbeDpu", REG_DWORD, &zero, sizeof(zero));
+        A690Log2("dpu probe flag consumed", probe, 0);
+    }
+
+    pa.QuadPart = A690_DPU_MDP_PA;
+    mdp = (PUCHAR)MmMapIoSpaceEx(pa, PAGE_SIZE, PAGE_READWRITE | PAGE_NOCACHE);
+    if (mdp) {
+        A690Log2("dpu probe mdp_rev",
+                 READ_REGISTER_ULONG((volatile ULONG *)(mdp + 0x0)),
+                 READ_REGISTER_ULONG((volatile ULONG *)(mdp + 0x4)));
+        MmUnmapIoSpace(mdp, PAGE_SIZE);
+    } else {
+        A690Log2("dpu probe mdp map failed", 0, 0);
+    }
+
+    pa.QuadPart = A690_DPU_MDSS_PA;
+    mdss = (PUCHAR)MmMapIoSpaceEx(pa, PAGE_SIZE, PAGE_READWRITE | PAGE_NOCACHE);
+    if (mdss) {
+        A690Log2("dpu probe mdss dwords",
+                 READ_REGISTER_ULONG((volatile ULONG *)(mdss + 0x0)),
+                 READ_REGISTER_ULONG((volatile ULONG *)(mdss + 0x4)));
+        MmUnmapIoSpace(mdss, PAGE_SIZE);
+    }
+    A690Log2("dpu probe done", probe, 0);
+}
+
 typedef struct _A690_ADAPTER {
     DXGKRNL_INTERFACE Dxgk;
     DXGK_START_INFO StartInfo;
@@ -1111,6 +1171,7 @@ static NTSTATUS APIENTRY A690StartDevice(PVOID ctx, PDXGK_START_INFO start,
     *children = 1;
     a->Started = TRUE;
     A690ProbeGpu();
+    A690ProbeDpu();
     A690MaybeSmmuIfProbe();
     A690MaybeSosiProbe();
     A690MaybeIoctlProbe();
