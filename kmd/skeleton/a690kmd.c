@@ -1165,6 +1165,16 @@ static const A690_REG_ENTRY g_A690IntfRegs[] = {
     { 0x034, "active_v_end" }, { 0x03c, "disp_hctl" },
     { 0x040, "active_hctl" }, { 0x050, "polarity" }, { 0x060, "config2" },
     { 0x090, "panel_format" }, { 0x0a8, "frame_line_count_en" },
+    { 0x25c, "intf_mux" },
+};
+
+/* dpu_hw_dsc.c offsets; block base 0x80000, encoder sub-blocks +0x100/+0x200 */
+static const A690_REG_ENTRY g_A690DscRegs[] = {
+    { 0x000, "common_mode" }, { 0x004, "enc" }, { 0x008, "picture" },
+    { 0x00c, "slice" }, { 0x010, "chunk_size" }, { 0x014, "delay" },
+    { 0x018, "scale_initial" }, { 0x024, "first_line_bpg_offset" },
+    { 0x028, "bpg_offset" }, { 0x02c, "dsc_offset" }, { 0x030, "flatness" },
+    { 0x034, "rc_model_size" }, { 0x038, "rc" },
 };
 
 static const A690_REG_ENTRY g_A690VbifRegs[] = {
@@ -1200,13 +1210,12 @@ typedef struct _A690_MDSS_SET {
     ULONG_PTR MdssPa, MdpPa, VbifPa, DispccPa, Dsi0Pa, Dsi1Pa;
 } A690_MDSS_SET;
 
-/* SC8280XP has two identical display subsystems; which one QCDX drives is
- * discovered by this read-only dump. */
+/* SC8280XP has two display subsystems: mdss0 (0x0AE00000) is the one QCDX
+ * drives; mdss1 (0x22000000) is power-gated on this machine and reading its
+ * registers hangs the SoC (observed hard reset 2026-12-17). Probe mdss0 only. */
 static const A690_MDSS_SET g_A690MdssSets[] = {
     { "mdss0", 0x0AE00000ULL, 0x0AE01000ULL, 0x0AEB0000ULL, 0x0AF00000ULL,
       0x0AE94000ULL, 0x0AE96000ULL },
-    { "mdss1", 0x22000000ULL, 0x22001000ULL, 0x220B0000ULL, 0x22100000ULL,
-      0x22094000ULL, 0x22096000ULL },
 };
 
 static VOID A690DumpMdssSet(const A690_MDSS_SET *set)
@@ -1263,6 +1272,12 @@ static VOID A690DumpMdssSet(const A690_MDSS_SET *set)
         A690DumpRegTable(pfx, mdp + 0x35000u, g_A690IntfRegs, A690_ARRAY_SIZE(g_A690IntfRegs));
         RtlStringCbPrintfA(pfx, sizeof(pfx), "%s.intf2", set->Name);
         A690DumpRegTable(pfx, mdp + 0x36000u, g_A690IntfRegs, A690_ARRAY_SIZE(g_A690IntfRegs));
+        RtlStringCbPrintfA(pfx, sizeof(pfx), "%s.dsc0", set->Name);
+        A690DumpRegTable(pfx, mdp + 0x80000u + 0x100u, g_A690DscRegs,
+                         A690_ARRAY_SIZE(g_A690DscRegs));
+        RtlStringCbPrintfA(pfx, sizeof(pfx), "%s.dsc1", set->Name);
+        A690DumpRegTable(pfx, mdp + 0x80000u + 0x200u, g_A690DscRegs,
+                         A690_ARRAY_SIZE(g_A690DscRegs));
     }
     if (vbif) {
         RtlStringCbPrintfA(pfx, sizeof(pfx), "%s.vbif", set->Name);
