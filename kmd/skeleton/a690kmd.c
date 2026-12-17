@@ -1707,6 +1707,26 @@ static NTSTATUS APIENTRY A690QueryAdapterInfo(HANDLE hAdapter,
         return STATUS_SUCCESS;
     }
 
+    case DXGKQAITYPE_DISPLAY_DRIVERCAPS_EXTENSION: {
+        DXGK_DISPLAY_DRIVERCAPS_EXTENSION c;
+        if (q->OutputDataSize < sizeof(c))
+            return STATUS_BUFFER_TOO_SMALL;
+        RtlZeroMemory(&c, sizeof(c));
+        RtlCopyMemory(q->pOutputData, &c, sizeof(c));
+        A690Log2("QAI displaycapsext", c.Value, 0);
+        return STATUS_SUCCESS;
+    }
+
+    case DXGKQAITYPE_DISPLAYID_DESCRIPTOR: {
+        DXGK_QUERYDISPLAYIDOUT *o = (DXGK_QUERYDISPLAYIDOUT *)q->pOutputData;
+        if (q->OutputDataSize < sizeof(*o))
+            return STATUS_BUFFER_TOO_SMALL;
+        o->Length = 0;
+        o->pDescriptor = NULL;
+        A690Log2("QAI displayid descriptor", 0, 0);
+        return STATUS_SUCCESS;
+    }
+
     case DXGKQAITYPE_WDDMDEVICECAPS: {
         DXGK_WDDMDEVICECAPS c;
         if (q->OutputDataSize < sizeof(c))
