@@ -93,3 +93,15 @@ MateBook E Go 2023 的主屏就是 **双 DSI + DSC 1.1，1600×2560@120Hz**。
 - IOMMU：**显示走 `apps_smmu` sid `0x402`**（注意：不是 GPU SMMU 0x03DA0000）
 - Interconnect：`mmss_noc MDP0/MDP1 → EBI1`
 - MDP 寄存器窗：`0x0AE01000 len 0x8f000`（mdp）、`0x0AEB0000 len 0x3000`（vbif）
+
+## 7. A 阶段实测（2026-12-17）：只读 DPU 探测
+- KMD 加了 `A690ProbeDpu()`（`Parameters\ProbeDpu=1`，one-shot 先清零标志）：映射 `0x0AE01000`（MDP，PAGE_SIZE）
+  与 `0x0AE00000`（MDSS），用 `READ_REGISTER_ULONG` 读 dword（避免之前的向量化非对齐读 bug）。
+- 在 ROOT 测试设备（`ROOT\A690KMD`，不动原厂 QCDX）上跑成功：
+  - `dpu probe mdp_rev 0000000080000000 0000000000000000` → DPU hw rev = 0x80000000（DPU 8.0，对应 dpu_8_0_sc8280xp）
+  - `dpu probe mdss dwords 0000000080000000 0000000000000000`
+  - `dpu probe done 1`
+  - ProbeDpu 标志被消耗（0）
+- 说明：**DPU 寄存器窗口可读、版本对得上**。ROOT 测试设备用完已删除（display 只剩原厂 Adreno + Virtual Display）。
+- 下一步（B 阶段）：MDSS 时钟/电源（dispcc0 MDSS_GDSC、rpmhpd MMCX、DISP_CC_MDSS_CORE_BCR 等）、
+  DPU 子块初始化（CTL/LM/SSPP/PP/INTF/DSC）——这是要真正写寄存器的阶段，先做只读校验再逐步开写。
