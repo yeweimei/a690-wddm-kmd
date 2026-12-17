@@ -109,14 +109,15 @@ static BOOLEAN A690BranchOn(volatile UCHAR *b, ULONG off, BOOLEAN apply,
     ULONG v = A690Dr(b, off);
     ULONG i;
 
-    if (v & A690_CBCR_CLK_OFF) {
+    if ((v & A690_CBCR_ENABLE) == 0 || (v & A690_CBCR_CLK_OFF)) {
         Log(tag, v, 0);
         if (!apply)
             return FALSE;
         A690Dw(b, off, (v | A690_CBCR_ENABLE) & ~A690_CBCR_CLK_OFF);
         for (i = 0; i < 150; i++) {
-            if ((A690Dr(b, off) & A690_CBCR_CLK_OFF) == 0) {
-                Log(tag, A690Dr(b, off), 0);
+            v = A690Dr(b, off);
+            if ((v & A690_CBCR_CLK_OFF) == 0 && (v & A690_CBCR_ENABLE)) {
+                Log(tag, v, 0);
                 return TRUE;
             }
             KeStallExecutionProcessor(10);
