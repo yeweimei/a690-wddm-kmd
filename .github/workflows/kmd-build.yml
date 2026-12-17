@@ -118,6 +118,7 @@ jobs:
             kmd/skeleton/out/package/a690kmd.sys
             kmd/skeleton/out/package/a690kmd.inf
             kmd/skeleton/out/package/a690kmd.cat
+            kmd/skeleton/out/package/a690umd.dll
             kmd/skeleton/out/package/devcon.exe
             kmd/skeleton/out/test-signing/a690kmd-test.cer
           if-no-files-found: error

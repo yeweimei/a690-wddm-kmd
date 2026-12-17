@@ -280,6 +280,65 @@ if (-not (Test-Path -LiteralPath $sysPath)) {
     throw "Linker did not produce $sysPath"
 }
 
+
+# ---------------------------------------------------------------------------
+# Minimal UMD (a690umd.dll): D3D10/11 user-mode display driver skeleton
+# ---------------------------------------------------------------------------
+$umdSrc = Join-Path $PSScriptRoot '..\..\umd\minimal\a690umd.c'
+$umdRc  = Join-Path $PSScriptRoot '..\..\umd\minimal\a690umd.rc'
+$umdObj = Join-Path $objDir 'a690umd.obj'
+$umdRes = Join-Path $objDir 'a690umd.res'
+
+$sdkUmLibArm64 = ''
+$umdLibCandidates = @(
+    (Join-Path ${env:ProgramFiles(x86)} "Windows Kits\10\Lib\$KitVersion\um\arm64"),
+    (Join-Path ${env:WindowsSdkDir} "Lib\$KitVersion\um\arm64")
+)
+foreach ($cand in $umdLibCandidates) {
+    if ($cand -and (Test-Path -LiteralPath (Join-Path $cand 'kernel32.lib'))) { $sdkUmLibArm64 = $cand; break }
+}
+if (-not $sdkUmLibArm64) {
+    throw "Windows SDK um\arm64 import libs (kernel32.lib) not found; need Windows SDK $KitVersion with ARM64 support."
+}
+
+$umdInc = @(
+    (Join-Path $wdkInclude 'um'),
+    (Join-Path $wdkInclude 'shared'),
+    (Join-Path $sdkInclude 'um'),
+    (Join-Path $sdkInclude 'shared')
+)
+$umdClArgs = @('/nologo', '/c', '/O2', '/W4', '/GS-', '/GF', '/Gy', '/Zp8', '/Zc:wchar_t-') + ($umdInc | ForEach-Object { "/I$_" })
+Write-Host "Compiling a690umd.c with $cl"
+& $cl @umdClArgs "/Fo$umdObj" $umdSrc
+if ($LASTEXITCODE -ne 0) {
+    throw "cl.exe failed on a690umd.c with exit code $LASTEXITCODE"
+}
+
+$rcExe = Join-Path $sdk "bin\$KitVersion\x86\rc.exe"
+if (-not (Test-Path -LiteralPath $rcExe)) {
+    throw "rc.exe was not found: $rcExe"
+}
+Write-Host "Compiling a690umd.rc"
+& $rcExe /nologo /fo $umdRes $umdRc
+if ($LASTEXITCODE -ne 0) {
+    throw "rc.exe failed on a690umd.rc with exit code $LASTEXITCODE"
+}
+
+$umdPath = Join-Path $pkgDir 'a690umd.dll'
+$umdLinkArgs = @(
+    '/nologo', '/DLL', '/MACHINE:ARM64', '/NODEFAULTLIB', '/ENTRY:DllMain',
+    '/OPT:REF', '/INCREMENTAL:NO', "/OUT:$umdPath",
+    "/LIBPATH:$sdkUmLibArm64"
+)
+Write-Host "Linking $umdPath"
+& $link @umdLinkArgs $umdObj $umdRes kernel32.lib user32.lib
+if ($LASTEXITCODE -ne 0) {
+    throw "link.exe failed on a690umd.dll with exit code $LASTEXITCODE"
+}
+if (-not (Test-Path -LiteralPath $umdPath)) {
+    throw "Linker did not produce $umdPath"
+}
+
 # Stamp the INF template for ARM64.
 $infTemplate = Join-Path $PSScriptRoot 'a690kmd.inf'
 $infPath = Join-Path $pkgDir 'a690kmd.inf'
@@ -319,6 +378,11 @@ if (-not [string]::IsNullOrWhiteSpace($PfxPath)) {
     & $signtool @signArgs $sysPath
     if ($LASTEXITCODE -ne 0) {
         throw "signtool failed on a690kmd.sys (exit $LASTEXITCODE)"
+    }
+    Write-Host "Signing $umdPath"
+    & $signtool @signArgs $umdPath
+    if ($LASTEXITCODE -ne 0) {
+        throw "signtool failed on a690umd.dll (exit $LASTEXITCODE)"
     }
 }
 
