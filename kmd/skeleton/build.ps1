@@ -310,7 +310,8 @@ $umdInc = @(
     (Join-Path $wdkInclude 'um'),
     (Join-Path $wdkInclude 'shared'),
     (Join-Path $sdkInclude 'um'),
-    (Join-Path $sdkInclude 'shared')
+    (Join-Path $sdkInclude 'shared'),
+    (Join-Path $sdkInclude 'ucrt')
 )
 $umdClArgs = @('/nologo', '/c', '/O2', '/W4', '/GS-', '/GF', '/Gy', '/Zp8', '/Zc:wchar_t-') + ($umdInc | ForEach-Object { "/I$_" })
 Write-Host "Compiling a690umd.c with $cl"
