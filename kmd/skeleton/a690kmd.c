@@ -9,6 +9,7 @@
 #include <dispmprt.h>
 
 #include "a690_gmu.h"
+#include "a690_disp.h"
 
 #define A690_TAG 'D69A'
 
@@ -1116,7 +1117,8 @@ static const A690_REG_ENTRY g_A690DispccRegs[] = {
     { 0x200c, "mdp_cbcr" }, { 0x202c, "lut_cbcr" }, { 0x203c, "vsync_cbcr" },
     { 0x20bc, "ahb_cbcr" }, { 0x20f4, "mdp_rcg_cmd" }, { 0x20f8, "mdp_rcg_cfg" },
     { 0x20fc, "mdp_rcg_m" }, { 0x2100, "mdp_rcg_n" }, { 0x2364, "ahb_rcg_cmd" },
-    { 0x2124, "vsync_rcg_cmd" },
+    { 0x2368, "ahb_rcg_cfg" }, { 0x2124, "vsync_rcg_cmd" },
+    { 0x2128, "vsync_rcg_cfg" },
     { 0x0, "pll0_mode" }, { 0x4, "pll0_l" }, { 0x8, "pll0_cal" },
     { 0xc, "pll0_user" }, { 0x10, "pll0_user_u" }, { 0x14, "pll0_user_u1" },
     { 0x18, "pll0_cfg" }, { 0x30, "pll0_status" }, { 0x38, "pll0_opmode" },
@@ -1400,6 +1402,12 @@ static VOID A690ProbeDpu(VOID)
 
     if (probe >= 2)
         A690ProbeDpuDump();
+
+    /* 3 = read-only dry run of the mdss0 power/clock plan, 4 = apply + dump */
+    if (probe == 3)
+        A690DispPowerUp(FALSE, A690Log2);
+    else if (probe >= 4)
+        A690DispPowerUp(TRUE, A690Log2);
 }
 
 typedef struct _A690_ADAPTER {
