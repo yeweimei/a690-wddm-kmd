@@ -1516,14 +1516,63 @@ static VOID APIENTRY A690Unload(VOID)
 {
 }
 
+/* ---- MIPI DSI interface (GUID_DXGK_MIPI_DSI_INTERFACE) stubs ---- */
+static VOID A690DsiInterfaceRef(PVOID Context) { UNREFERENCED_PARAMETER(Context); }
+static VOID A690DsiInterfaceDeref(PVOID Context) { UNREFERENCED_PARAMETER(Context); }
+
+static NTSTATUS A690DsiCaps(HANDLE Context, D3DDDI_VIDEO_PRESENT_TARGET_ID TargetId,
+                            DXGK_DSI_CAPS *pArgs)
+{
+    UNREFERENCED_PARAMETER(Context);
+    UNREFERENCED_PARAMETER(TargetId);
+    if (pArgs)
+        RtlZeroMemory(pArgs, sizeof(*pArgs));
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS A690DsiTransmission(HANDLE Context,
+                                    D3DDDI_VIDEO_PRESENT_TARGET_ID TargetId,
+                                    DXGK_DSI_TRANSMISSION *pArgs)
+{
+    UNREFERENCED_PARAMETER(Context);
+    UNREFERENCED_PARAMETER(TargetId);
+    UNREFERENCED_PARAMETER(pArgs);
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS A690DsiReset(HANDLE Context, D3DDDI_VIDEO_PRESENT_TARGET_ID TargetId,
+                             DXGK_DSI_RESET *pArgs)
+{
+    UNREFERENCED_PARAMETER(Context);
+    UNREFERENCED_PARAMETER(TargetId);
+    if (pArgs)
+        pArgs->Results = 0;
+    return STATUS_SUCCESS;
+}
+
 static NTSTATUS APIENTRY A690QueryInterface(PVOID ctx, PQUERY_INTERFACE qi)
 {
-    UNREFERENCED_PARAMETER(ctx);
     if (qi && qi->InterfaceType) {
         const ULONG *g = (const ULONG *)qi->InterfaceType;
         A690Log2("QueryInterface guid0/1", g[0], g[1]);
         A690Log2("QueryInterface guid2/3", g[2], g[3]);
         A690Log2("QueryInterface size/ver", qi->Size, qi->Version);
+        if (RtlEqualMemory(qi->InterfaceType, &GUID_DXGK_MIPI_DSI_INTERFACE,
+                           sizeof(GUID)) && qi->Interface) {
+            DXGK_MIPI_DSI_INTERFACE *dsi = (DXGK_MIPI_DSI_INTERFACE *)qi->Interface;
+            if (qi->Size < sizeof(*dsi))
+                return STATUS_BUFFER_TOO_SMALL;
+            dsi->Size = qi->Size;
+            dsi->Version = qi->Version;
+            dsi->Context = ctx;
+            dsi->InterfaceReference = A690DsiInterfaceRef;
+            dsi->InterfaceDereference = A690DsiInterfaceDeref;
+            dsi->DxgkDdiDsiCaps = A690DsiCaps;
+            dsi->DxgkDdiDsiTransmission = A690DsiTransmission;
+            dsi->DxgkDdiDsiReset = A690DsiReset;
+            A690Log2("QueryInterface DSI granted", qi->Size, qi->Version);
+            return STATUS_SUCCESS;
+        }
     }
     return STATUS_NOT_SUPPORTED;
 }
