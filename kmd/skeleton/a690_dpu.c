@@ -177,6 +177,7 @@ typedef struct _A690_DPU_CTX {
     volatile UCHAR *Mdp;
     A690_LOG_FN Log;
     BOOLEAN Write;
+    BOOLEAN Force;      /* write every planned register even when equal */
     ULONG Match;
     ULONG Differ;
     ULONG Written;
@@ -208,12 +209,14 @@ static VOID A690DpuCheck(A690_DPU_CTX *c, const char *name, ULONG off,
     if ((cur & mask) == (want & mask)) {
         c->Match++;
         c->Log(name, cur, want);
-        return;
+        if (!(c->Write && c->Force))
+            return;
+    } else {
+        c->Differ++;
+        c->Log(name, cur, want); /* current vs wanted */
+        if (!c->Write)
+            return;
     }
-    c->Differ++;
-    c->Log(name, cur, want); /* current vs wanted */
-    if (!c->Write)
-        return;
     nv = (cur & ~mask) | (want & mask);
     A690DpuWrite(c->Mdp, off, nv);
     c->Written++;
@@ -236,6 +239,12 @@ static VOID A690DpuCheckF(A690_DPU_CTX *c, ULONG off, ULONG want, ULONG mask,
     RtlStringCbVPrintfA(nm, sizeof(nm), fmt, args);
     va_end(args);
     A690DpuCheck(c, nm, off, want, mask);
+}
+
+/* log-only readback for registers that are dynamic (runtime-driven by QCDX) */
+static VOID A690DpuInfo(A690_DPU_CTX *c, const char *name, ULONG off)
+{
+    c->Log(name, A690DpuRead(c->Mdp, off), 0);
 }
 
 /* ---- DSC encoder config for DSC 1.1, 8bpp, 800x2560, 800x20 slices ---- */
@@ -274,13 +283,13 @@ static const A690_REG_VAL g_A690DscEncRegs[] = {
 static const A690_REG_VAL g_A690DscCtlRegs[] = {
     { DSC_CTL_CFG, 0x00000801u, "dsc_cfg" },
     { DSC_CTL_DATA_SWAP, 0x0002c688u, "data_in_swap" },
-    { DSC_CTL_CLK_CTRL, 0xc0000000u, "clk_ctrl" },
 };
 
 static VOID A690DpuPlanTop(A690_DPU_CTX *c)
 {
-    A690DpuCheck(c, "dpu.top.intr_en", DPU_TOP_OFF + TOP_INTR_EN,
-                 0x0c000000u, 0xffffffffu);
+    /* dynamic: QCDX enables the intf1 underrun / vsync IRQ bits at runtime
+     * (seen 0x0c000000 then 0x04000000) -> informational only */
+    A690DpuInfo(c, "dpu.top.intr_en(dyn)", DPU_TOP_OFF + TOP_INTR_EN);
 }
 
 static VOID A690DpuPlanCtl(A690_DPU_CTX *c)
@@ -407,9 +416,12 @@ static VOID A690DpuPlanDsc(A690_DPU_CTX *c)
                           g_A690DscCtlRegs[k].Val, 0xffffffffu,
                           "dpu.dsc%u.%s", i, g_A690DscCtlRegs[k].Name);
         }
-        /* informational: shared DCE common config (not modeled yet) */
-        c->Log("dpu.dsc.cmn", A690DpuRead(c->Mdp, DPU_DCE_OFF), 0);
     }
+    /* shared DCE0 common config: slice_count=1 -> (1 & 3) << 7 = 0x80 */
+    A690DpuCheck(c, "dpu.dsc.cmn_main_cnf", DPU_DCE_OFF, 0x80u, 0xffffffffu);
+    /* DSC_CLK_CTRL is dynamic (seen 0xc0000000 and 0) -> informational */
+    A690DpuInfo(c, "dpu.dsc0.clk_ctrl(dyn)", DPU_DCE_OFF + 0xf00u + DSC_CTL_CLK_CTRL);
+    A690DpuInfo(c, "dpu.dsc1.clk_ctrl(dyn)", DPU_DCE_OFF + 0xf80u + DSC_CTL_CLK_CTRL);
 }
 
 static VOID A690DpuPlanPp(A690_DPU_CTX *c)
@@ -469,6 +481,7 @@ NTSTATUS A690DpuProgram(ULONG Flags, A690_LOG_FN Log)
     ctx.Mdp = mdp;
     ctx.Log = Log;
     ctx.Write = (Flags & A690_DPU_PROG_WRITE) != 0;
+    ctx.Force = (Flags & A690_DPU_PROG_FORCE) != 0;
     A690DpuGetMode(&mode);
 
     Log("dpu program", Flags, 0);

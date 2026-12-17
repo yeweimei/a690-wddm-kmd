@@ -1415,10 +1415,11 @@ static VOID A690ProbeDpu(VOID)
     if (probe == 5)
         A690DpuProgram(0, A690Log2);
     else if (probe == 6)
-        A690DpuProgram(A690_DPU_PROG_WRITE, A690Log2);
+        A690DpuProgram(A690_DPU_PROG_WRITE | A690_DPU_PROG_FORCE, A690Log2);
     else if (probe >= 7) {
         A690DispPowerUp(TRUE, A690Log2);
-        A690DpuProgram(A690_DPU_PROG_WRITE | A690_DPU_PROG_FLUSH, A690Log2);
+        A690DpuProgram(A690_DPU_PROG_WRITE | A690_DPU_PROG_FLUSH |
+                       A690_DPU_PROG_FORCE, A690Log2);
     } else if (probe >= 4) {
         A690DispPowerUp(TRUE, A690Log2);
     }

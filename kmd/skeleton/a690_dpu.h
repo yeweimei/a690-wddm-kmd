@@ -21,6 +21,7 @@
 
 #define A690_DPU_PROG_WRITE  0x1u
 #define A690_DPU_PROG_FLUSH  0x2u
+#define A690_DPU_PROG_FORCE  0x4u  /* write all planned regs even when equal */
 
 /*
  * Verify (Flags = 0) or program the DPU sub-blocks for the fixed bring-up
