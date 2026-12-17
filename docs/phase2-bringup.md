@@ -588,3 +588,28 @@ DpiFdoStartAdapter (line 0x4127)
     c) 用 WdLog ETW + DWM crash 记录继续查。
   - 安全教训：这次黑屏（dwm 崩）不会触发内核 bugcheck，也不会重启 → 启动型 watchdog 救不了；
     下次真机实验需要一条"无需重启也能自动回滚"的机制（例如定时检查 + 不依赖重启的 revert）。
+
+## 2026-12-17 14:2x–14:4x：最小 UMD 加载成功（UserModeDriverName 是位置列表）
+
+- 新建 `umd/minimal/a690umd.c` + `a690umd.rc`：最小 D3D10/11 UMD 骨架
+  （导出 OpenAdapter10 / OpenAdapter10_2；GetSupportedVersions / GetCaps；CreateDevice 把
+  device funcs 表全填成 stub（返回0）+ pfnDestroyDevice；日志写 C:\Windows\Temp\a690umd.log）。
+- build.ps1 增加 UMD 编译（cl.exe，MKSDK include：msvc include + wdk um/shared + sdk um/shared/ucrt），
+  rc.exe 需要显式 /I；link /DLL /MACHINE:ARM64 /NODEFAULTLIB /ENTRY:DllMain + kernel32/user32（SDK um\arm64）。
+- INF：`A690Gpu_AddReg` 补 UserModeDriverName（先前只有 ROOT 段写了 → 真机沿用 QCDX UMD 列表）；
+  文件列表加 a690umd.dll；DriverVer 0.0.0.3→0.0.0.4。
+- 关键发现（决定性的）：`UserModeDriverName` 是**按位置**的 MULTI_SZ：
+  [0]=D3D9, [1]=D3D10, [2]=D3D11（MS 文档 “Enabling Support for the Direct3D Version 11 DDI”）；
+  只写 1 个条目时 D3D11 槽为空 → D3D11CreateDevice 返回 0x887A0004 (DXGI_ERROR_UNSUPPORTED)，
+  DWM 退回 d3d10warp.dll（dxdiag: DDI Version unknown, Feature Levels 空, D3D Status Not Available）。
+  改写成 3 个条目（同一 a690umd.dll ×3）+ InstalledDisplayDrivers 后：
+  - DWM 加载了 a690umd.dll（dwm 模块列表可见 …\a690kmd.inf_arm64_...\a690umd.dll）
+  - a690umd.log: OpenAdapter10_2 → GetSupportedVersions → GetCaps → CalcPrivateDeviceSize → CreateDevice OK；
+    pfnDestroyDevice / CloseAdapter 循环多次。
+  - 但随后 d2d1.dll 崩溃（Explorer/TextInputHost/StartMenu/SearchHost 等，0xc0000005 @0xfcfbc，18 条），
+    因为 stub 全返回 0/S_OK 但没真正创建资源 → D2D 拿到无效句柄而崩。
+  → 已回滚 QCDX（Status OK, PROB 0），屏幕恢复。
+- 下一步：stub 的“创建类”DDI 应返回失败（E_NOTIMPL/FAIL）让 D2D/DWM 优雅回退；或直接上
+  Mesa d3d10umd+zink→turnip（WDDM KNL）的真 UMD。
+- 经验：`UserModeDriverName` 必须 3 槽位填满（D3D9/D3D10/D3D11）；`InstalledDisplayDrivers` 也要设；
+  devcon update 需要新 DriverVer 才会换 DriverStore 包；CI 新 cert 要导入 Root+TrustedPublisher。
