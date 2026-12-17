@@ -453,3 +453,21 @@ PHY0 PLL（45 项）：`feedback_divider=0x4e`、`system_muxes=0xc0`、`cmode=0x
 1. 设 `PendingRevert=1`、`Parameters\BringUp=1`；2. `devcon update a690kmd.inf ACPI\VEN_QCOM&DEV_0636`；
 3. 重启 → 我们的 KMD 接管并跑 `A690DisplayBringUp` → SSH 看 `a690kmd.log`；
 4. 成功（driver 起来、不黑）→ 清 `PendingRevert`；失败/黑屏 → 60s~5min watchdog 自动 revert 回 QCDX。
+
+## 16. 串接：`A690DisplayBringUp`（probe 20 试跑）
+
+`a690_disp.c` 里把已验证的各步串成一个函数（Force=1 时全量写同值）：
+1. `A690DispPowerUp(TRUE)` — mdss0 GDSC/PLL0/MDP/AHB/VSYNC 时钟（§9）
+2. `A690DispDsiClocks(TRUE)` — DSI byte/pclk/esc 时钟（§14）
+3. `A690DpuProgram(WRITE|FORCE)` — CTL/LM/INTF/DSC/PP + SSPP（§10/§11）
+4. `A690DsiProgram(WRITE|FORCE)` — DSI0/DSI1 控制器（§12）
+5. `A690DsiPhyProgram(WRITE|FORCE)` — DSI PHY0/PHY1 CMN/lane/PLL（§13）
+
+`ProbeDpu=20` 在 ROOT 测试设备上试跑（QCDX 仍在驱动显示，值均与 live 相同）：
+`disp powerup done 1` → `dsi clk done 1` → `dpu plan result 8d/8d`（141 写入）→ `dsi plan result 2a/2a`（42）
+→ `phy plan result c3/c3`（195）→ `bringup done 1`；显示设备 OK、boot 时间未变、ROOT 设备已清理。
+
+**注意**：这次是"照 QCDX 活配置回放"（验证 sequence 与写入路径），还没做真实接管：
+- 真实的接管 = `devcon update a690kmd.inf ACPI\VEN_QCOM&DEV_0636` + 重启，KMD StartDevice 里调 `A690DisplayBringUp`（计划由 `Parameters\BringUp=1` 控制）；
+- 接管后没有 QCDX 分配好的扫描缓冲/面板初始化命令，屏幕会黑（用户已接受），要靠 SSH 看日志；
+- 回滚路径：`PendingRevert=1` + watchdog v3（§15）。
