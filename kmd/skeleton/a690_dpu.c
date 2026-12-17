@@ -705,8 +705,7 @@ NTSTATUS A690DpuSolidFill(ULONG Color0, ULONG Color1, A690_LOG_FN Log)
     PHYSICAL_ADDRESS pa;
     volatile UCHAR *mdp = NULL;
     A690_DPU_CTX ctx;
-    ULONG v;
-    const ULONG sspp7 = 0x2a000u; /* DMA3 */
+    const ULONG s7 = 0x2a000u; /* DMA3 (sspp7), QCDX's real display pipe */
 
     if (!Log)
         return STATUS_INVALID_PARAMETER;
@@ -719,39 +718,55 @@ NTSTATUS A690DpuSolidFill(ULONG Color0, ULONG Color1, A690_LOG_FN Log)
         return STATUS_UNSUCCESSFUL;
     }
 
-    /* Follow QCDX's real layer graph (dumped live 2026-12-18):
-     * DMA3 (sspp7) multirect RECT0+RECT1 at stage 1 -> CTL_LAYER_EXT2 0x00200020;
-     * CTL_LAYER(LM0/LM1) = 0x01000000 (BORDER_OUT only);
-     * LM blend stage1 op = 0x400, const_alpha = 0xff0000.
-     * Put solid fill onto DMA3: format |= SOLID_FILL (bit22), fetch-mode
-     * bits (30:31) cleared, op_mode BWC_EN cleared, addresses zeroed. */
+    /*
+     * Follow QCDX's real layer graph (dumped live 2026-12-18):
+     *   DMA3 (sspp7) multirect RECT0+RECT1, 800x2560 each, RECT1 at x=800,
+     *   stage 1 -> CTL_LAYER_EXT2 = 0x00200020, CTL_LAYER = 0x01000000,
+     *   fetch_pipe_active = 0x08, LM blend stage1 op = 0x400 / alpha 0xFF0000.
+     * All geometry registers must be rewritten here: cold boot leaves DMA3 at
+     * reset values, so a format-only patch only produces a tiny lit patch.
+     */
+    /* RECT0 geometry */
+    A690DpuWrite(mdp, s7 + 0x00u, 0x0a000320u); /* src_size  800x2560 */
+    A690DpuWrite(mdp, s7 + 0x08u, 0x00000000u); /* src_xy    0 */
+    A690DpuWrite(mdp, s7 + 0x0cu, 0x0a000320u); /* out_size  800x2560 */
+    A690DpuWrite(mdp, s7 + 0x10u, 0x00000000u); /* out_xy    0 */
+    A690DpuWrite(mdp, s7 + 0x14u, 0u);          /* src0 */
+    A690DpuWrite(mdp, s7 + 0x18u, 0u);          /* src1 */
+    A690DpuWrite(mdp, s7 + 0x1cu, 0u);          /* src2 */
+    A690DpuWrite(mdp, s7 + 0x20u, 0u);          /* src3 */
+    A690DpuWrite(mdp, s7 + 0x24u, 0u);          /* ystride0 */
+    A690DpuWrite(mdp, s7 + 0x28u, 0u);          /* ystride1 */
+    /* ABGR8888 linear + SOLID_FILL(bit22): QCDX's 0x800237ff, fetch bits
+     * 31:30 cleared, bit22 set -> 0x004237ff */
+    A690DpuWrite(mdp, s7 + 0x30u, 0x004237ffu);
+    A690DpuWrite(mdp, s7 + 0x34u, 0x03010002u); /* unpack */
+    A690DpuWrite(mdp, s7 + 0x38u, 0x80000000u); /* op_mode (no BWC_EN) */
+    A690DpuWrite(mdp, s7 + 0x3cu, Color0);      /* const color rect0 */
+    A690DpuWrite(mdp, s7 + 0x44u, 0x40000101u); /* ubwc_static (QCDX) */
+    A690DpuWrite(mdp, s7 + 0x48u, 0x00000087u); /* fetch_config */
+    A690DpuWrite(mdp, s7 + 0x60u, 0x000fffffu); /* danger_lut */
+    A690DpuWrite(mdp, s7 + 0x64u, 0x0000fff0u); /* safe_lut */
+    A690DpuWrite(mdp, s7 + 0x6cu, 0x00000001u); /* qos_ctrl */
 
-    /* rect0 format + color */
-    v = A690DpuRead(mdp, sspp7 + 0x30u) & ~(3u << 30);
-    A690DpuWrite(mdp, sspp7 + 0x30u, v | (1u << 22));
-    A690DpuWrite(mdp, sspp7 + 0x3cu, Color0);
-    /* rect1 format + color */
-    v = A690DpuRead(mdp, sspp7 + 0x174u) & ~(3u << 30);
-    A690DpuWrite(mdp, sspp7 + 0x174u, v | (1u << 22));
-    A690DpuWrite(mdp, sspp7 + 0x180u, Color1);
+    /* RECT1 (second half) geometry + config */
+    A690DpuWrite(mdp, s7 + 0x160u, 0x0a000320u); /* out_size_rec1 */
+    A690DpuWrite(mdp, s7 + 0x164u, 0x00000320u); /* out_xy_rec1  x=800 */
+    A690DpuWrite(mdp, s7 + 0x168u, 0x00000320u); /* src_xy_rec1  x=800 */
+    A690DpuWrite(mdp, s7 + 0x16cu, 0x0a000320u); /* src_size_rec1 */
+    A690DpuWrite(mdp, s7 + 0x170u, 0x00000003u); /* multirect RECT0|RECT1 */
+    A690DpuWrite(mdp, s7 + 0x174u, 0x004237ffu); /* src_format_rec1 */
+    A690DpuWrite(mdp, s7 + 0x178u, 0x03010002u); /* unpack_rec1 */
+    A690DpuWrite(mdp, s7 + 0x17cu, 0x80000000u); /* op_mode_rec1 */
+    A690DpuWrite(mdp, s7 + 0x180u, Color1);      /* const color rect1 */
+    A690DpuWrite(mdp, s7 + 0x1c0u, 0x40000000u); /* ubwc_static_rec1 */
 
-    /* clear source addresses: rect0 -> src0/src2, rect1 -> src1/src3 */
-    A690DpuWrite(mdp, sspp7 + 0x14u, 0u);
-    A690DpuWrite(mdp, sspp7 + 0x1cu, 0u);
-    A690DpuWrite(mdp, sspp7 + 0x18u, 0u);
-    A690DpuWrite(mdp, sspp7 + 0x20u, 0u);
-    /* op_mode: clear BWC_EN (bit0) on both rects */
-    A690DpuWrite(mdp, sspp7 + 0x38u,
-                 A690DpuRead(mdp, sspp7 + 0x38u) & ~1u);
-    A690DpuWrite(mdp, sspp7 + 0x17cu,
-                 A690DpuRead(mdp, sspp7 + 0x17cu) & ~1u);
-
-    /* CTL layer graph as QCDX */
+    /* CTL layer graph exactly as QCDX */
     A690DpuWrite(mdp, DPU_CTL_OFF + 0x000u, 0x01000000u);
     A690DpuWrite(mdp, DPU_CTL_OFF + 0x004u, 0x01000000u);
     A690DpuWrite(mdp, DPU_CTL_OFF + 0x070u, 0x00200020u);
     A690DpuWrite(mdp, DPU_CTL_OFF + 0x074u, 0x00200020u);
-    A690DpuWrite(mdp, DPU_CTL_OFF + 0x0fcu, 0x00000008u); /* fetch_pipe_active=DMA3 */
+    A690DpuWrite(mdp, DPU_CTL_OFF + 0x0fcu, 0x00000008u);
 
     /* LM blend stage1 as QCDX */
     A690DpuWrite(mdp, 0x44000u + 0x20u, 0x00000400u);
