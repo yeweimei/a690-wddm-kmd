@@ -550,3 +550,23 @@ PHY0 PLL（45 项）：`feedback_divider=0x4e`、`system_muxes=0xc0`、`cmode=0x
 - 0.0.0.36 颜色带 alpha：`0xFFFF0000`（左红）/ `0xFF0000FF`（右蓝）——Linux `_dpu_plane_color_fill`:
   `(color & 0xFFFFFF) | (alpha << 24)`，fmt=ABGR8888。
 - 状态：ACPI GPU = a690kmd 0.0.0.36，BringUp=1/DpuFlush=1/SolidFill=1，PendingRevert=0。**屏幕结果待目视确认**。
+
+## 20. 🎉 显示链路打通（2026-12-18 02:21）
+
+**用户目视确认：横屏上半红 / 下半蓝**（= 竖屏左半红 / 右半蓝；红=LM0/rect0，蓝=LM1/rect1）。
+
+- 0.0.0.37：DMA3 (sspp7) 完整 solid fill 配置（RECT0/RECT1 800×2560、RECT1 xy 0x320、multirect=3、
+  ABGR8888+SOLID_FILL `0x004237ff`、const color 0xFFFF0000 / 0xFF0000FF）+ QCDX 层图
+  （CTL_LAYER 0x01000000、CTL_LAYER_EXT2 0x00200020、fetch_pipe_active 0x08、LM blend 0x400/0xFF0000）
+  → 目视确认为正确画面。
+- **意义**：DPU 层混合/CTL/SM/INTF + DSC 1.1 + DSI 控制器 + PHY + 面板 全链路第一次由自研 KMD 打通并出正确画面。
+- 关键经验：solid fill 只改 format/color 不够，DMA3 冷态几何是复位值 → 必写出一个"小亮斑"；
+  必须把几何/多矩形等整套重写。
+- 现状：ACPI GPU = a690kmd 0.0.0.37（BringUp=1/DpuFlush=1/SolidFill=1，PendingRevert=0），红/蓝 solid 画面。
+
+### 下一步：从 solid fill 到真实桌面
+1. **从显存读像素**（SSPP 真实扫描）：需要 display SMMU（apps_smmu SID 0x402）或物理地址映射 — 尚未碰过；
+   系统内存分配 + 填图案 → DMA3 线性格式扫描 → 看是否读到图像。
+2. WDDM 显示 DDI（VidPN/CommitVidPn/SetVidPnSourceAddress/GetScanLine）+ primary allocation，让 DWM 用我们的显示路径。
+3. 面板 HX83121A 初始化命令（cmd mode）——目前纯靠面板上电默认态出图（已能看到 solid 画面，说明至少 current 态可显示）。
+4. 背光/亮度（现在屏幕是亮的，可能 BIOS 已开背光）。
