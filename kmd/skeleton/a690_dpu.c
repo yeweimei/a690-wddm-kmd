@@ -26,6 +26,12 @@
 #define A690_MDP_PA     0x0AE01000ULL
 #define A690_MDP_SIZE   0x90000u
 
+/* SSPP blocks (dpu_8_0_sc8280xp.h): sspp_0..3 (VIG) and sspp_8..11 (DMA) */
+static const ULONG g_A690SsppBase[8] = {
+    0x04000u, 0x06000u, 0x08000u, 0x0a000u,
+    0x24000u, 0x26000u, 0x28000u, 0x2a000u,
+};
+
 /* ---- offsets inside the MDP aperture (dpu_8_0_sc8280xp.h) ---- */
 #define DPU_TOP_OFF     0x00000u
 #define DPU_LM_OFF      0x44000u
@@ -424,6 +430,89 @@ static VOID A690DpuPlanDsc(A690_DPU_CTX *c)
     A690DpuInfo(c, "dpu.dsc1.clk_ctrl(dyn)", DPU_DCE_OFF + 0xf80u + DSC_CTL_CLK_CTRL);
 }
 
+
+/* ---- SSPP (source pipe) plan for the primary scanout ----
+ * QCDX live state (2026-12-17): VIG0/VIG1 read the left/right 800x2560 halves
+ * of one 1600x2560 linear ARGB8888 surface (stride 6400, x offset 0 / 800).
+ *   src_format 0x0237ff: interleaved, 4x8bpc, alpha, 32bpp, unpack tight
+ *   unpack     0x03020001: ARGB8888 element map {B,G,R,A} -> C1,C0,C2,C3
+ *   op_mode    0x80000000: PE_OVERRIDE only (no BWC: linear fetch)
+ *   fetch_cfg  0x87 (DPU_FETCH_CONFIG_RESET_VALUE)
+ * The source address is dynamic (flip target) and is not compared.
+ */
+#define SSPP_SRC_SIZE          0x00u
+#define SSPP_SRC_XY            0x08u
+#define SSPP_OUT_SIZE          0x0cu
+#define SSPP_OUT_XY            0x10u
+#define SSPP_SRC0_ADDR         0x14u
+#define SSPP_SRC_YSTRIDE0      0x24u
+#define SSPP_SRC_FORMAT        0x30u
+#define SSPP_SRC_UNPACK_PATTERN 0x34u
+#define SSPP_SRC_OP_MODE       0x38u
+#define SSPP_UBWC_STATIC_CTRL  0x44u
+#define SSPP_FETCH_CONFIG      0x48u
+#define SSPP_DANGER_LUT        0x60u
+#define SSPP_SAFE_LUT          0x64u
+#define SSPP_QOS_CTRL          0x6cu
+#define SSPP_MULTIRECT_OPMODE  0x170u
+
+#define A690_SSPP_FMT_ARGB8888_LINEAR  0x000237ffu
+#define A690_SSPP_UNPACK_ARGB8888      0x03020001u
+#define A690_SSPP_OPMODE_LINEAR        0x80000000u
+#define A690_SSPP_FETCH_CONFIG_VAL     0x00000087u
+#define A690_SSPP_DANGER_LUT_VAL       0x000fffffu
+#define A690_SSPP_SAFE_LUT_VAL         0x0000fff0u
+#define A690_SSPP_QOS_CTRL_VAL         0x00000001u
+#define A690_SSPP_UBWC_STATIC_DEFAULT  0x40000101u
+
+static VOID A690DpuPlanSspp(A690_DPU_CTX *c, const A690_DISP_MODE *m)
+{
+    ULONG i;
+    ULONG full_width = m->PictureWidth * 2u;   /* 1600 */
+    ULONG stride = full_width * 4u;            /* 6400, ARGB8888 */
+    ULONG size = (m->PictureHeight << 16) | m->PictureWidth;
+    ULONG pos;
+
+    for (i = 0; i < 2; i++) {
+        ULONG b = g_A690SsppBase[i];
+        pos = i ? m->PictureWidth : 0u;
+
+        A690DpuCheckF(c, b + SSPP_SRC_SIZE, size, 0xffffffffu,
+                      "sspp%u.src_size", i);
+        A690DpuCheckF(c, b + SSPP_SRC_XY, pos, 0xffffffffu,
+                      "sspp%u.src_xy", i);
+        A690DpuCheckF(c, b + SSPP_OUT_SIZE, size, 0xffffffffu,
+                      "sspp%u.out_size", i);
+        A690DpuCheckF(c, b + SSPP_OUT_XY, pos, 0xffffffffu,
+                      "sspp%u.out_xy", i);
+        A690DpuCheckF(c, b + SSPP_SRC_YSTRIDE0, stride, 0xffffffffu,
+                      "sspp%u.ystride0", i);
+        A690DpuCheckF(c, b + SSPP_SRC_FORMAT, A690_SSPP_FMT_ARGB8888_LINEAR,
+                      0xffffffffu, "sspp%u.src_format", i);
+        A690DpuCheckF(c, b + SSPP_SRC_UNPACK_PATTERN,
+                      A690_SSPP_UNPACK_ARGB8888, 0xffffffffu,
+                      "sspp%u.unpack_pat", i);
+        A690DpuCheckF(c, b + SSPP_SRC_OP_MODE, A690_SSPP_OPMODE_LINEAR,
+                      0xffffffffu, "sspp%u.op_mode", i);
+        A690DpuCheckF(c, b + SSPP_FETCH_CONFIG, A690_SSPP_FETCH_CONFIG_VAL,
+                      0xffffffffu, "sspp%u.fetch_config", i);
+        A690DpuCheckF(c, b + SSPP_DANGER_LUT, A690_SSPP_DANGER_LUT_VAL,
+                      0xffffffffu, "sspp%u.danger_lut", i);
+        A690DpuCheckF(c, b + SSPP_SAFE_LUT, A690_SSPP_SAFE_LUT_VAL,
+                      0xffffffffu, "sspp%u.safe_lut", i);
+        A690DpuCheckF(c, b + SSPP_QOS_CTRL, A690_SSPP_QOS_CTRL_VAL,
+                      0xffffffffu, "sspp%u.qos_ctrl", i);
+        A690DpuCheckF(c, b + SSPP_UBWC_STATIC_CTRL,
+                      A690_SSPP_UBWC_STATIC_DEFAULT, 0xffffffffu,
+                      "sspp%u.ubwc_static", i);
+        A690DpuCheckF(c, b + SSPP_MULTIRECT_OPMODE, 0u, 0xffffffffu,
+                      "sspp%u.multirect", i);
+        /* dynamic: scanout buffer address (changes on every flip) */
+        A690DpuInfo(c, i ? "sspp1.src0_addr(dyn)" : "sspp0.src0_addr(dyn)",
+                    b + SSPP_SRC0_ADDR);
+    }
+}
+
 static VOID A690DpuPlanPp(A690_DPU_CTX *c)
 {
     ULONG i;
@@ -493,6 +582,7 @@ NTSTATUS A690DpuProgram(ULONG Flags, A690_LOG_FN Log)
     A690DpuPlanIntf(&ctx, &mode, 2);
     A690DpuPlanDsc(&ctx);
     A690DpuPlanPp(&ctx);
+    A690DpuPlanSspp(&ctx, &mode);
 
     if ((Flags & A690_DPU_PROG_FLUSH) && ctx.Write)
         A690DpuFlush(&ctx, 0u);
@@ -509,13 +599,6 @@ NTSTATUS A690DpuProgram(ULONG Flags, A690_LOG_FN Log)
 
 
 /* ---- SSPP (source pipe) live state dump ---- */
-
-/* dpu_8_0_sc8280xp.h: sspp_0..3 (VIG) at 0x4000/0x6000/0x8000/0xa000,
- * sspp_8..11 (DMA) at 0x24000/0x26000/0x28000/0x2a000 */
-static const ULONG g_A690SsppBase[8] = {
-    0x04000u, 0x06000u, 0x08000u, 0x0a000u,
-    0x24000u, 0x26000u, 0x28000u, 0x2a000u,
-};
 
 typedef struct _A690_SSPP_REG {
     ULONG Off;
