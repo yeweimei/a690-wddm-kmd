@@ -1557,8 +1557,9 @@ static NTSTATUS APIENTRY A690QueryInterface(PVOID ctx, PQUERY_INTERFACE qi)
         A690Log2("QueryInterface guid0/1", g[0], g[1]);
         A690Log2("QueryInterface guid2/3", g[2], g[3]);
         A690Log2("QueryInterface size/ver", qi->Size, qi->Version);
-        if (RtlEqualMemory(qi->InterfaceType, &GUID_DXGK_MIPI_DSI_INTERFACE,
-                           sizeof(GUID)) && qi->Interface) {
+        static const GUID dsi_guid =
+            { 0x14f9db8b, 0x85e1, 0x4aa5, { 0x8d, 0xaf, 0xff, 0x4a, 0x78, 0x06, 0xd5, 0xe9 } };
+        if (RtlEqualMemory(qi->InterfaceType, &dsi_guid, sizeof(GUID)) && qi->Interface) {
             DXGK_MIPI_DSI_INTERFACE *dsi = (DXGK_MIPI_DSI_INTERFACE *)qi->Interface;
             if (qi->Size < sizeof(*dsi))
                 return STATUS_BUFFER_TOO_SMALL;
