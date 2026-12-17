@@ -10,6 +10,7 @@
 
 #include "a690_gmu.h"
 #include "a690_disp.h"
+#include "a690_dpu.h"
 
 #define A690_TAG 'D69A'
 
@@ -1406,8 +1407,21 @@ static VOID A690ProbeDpu(VOID)
     /* 3 = read-only dry run of the mdss0 power/clock plan, 4 = apply + dump */
     if (probe == 3)
         A690DispPowerUp(FALSE, A690Log2);
-    else if (probe >= 4)
+    else if (probe == 4)
         A690DispPowerUp(TRUE, A690Log2);
+
+    /* 5 = read-only DPU sub-block plan verify (CTL/LM/INTF/DSC/PP)
+     * 6 = write plan (no flush), 7 = write plan + CTL flush/start */
+    if (probe == 5)
+        A690DpuProgram(0, A690Log2);
+    else if (probe == 6)
+        A690DpuProgram(A690_DPU_PROG_WRITE, A690Log2);
+    else if (probe >= 7) {
+        A690DispPowerUp(TRUE, A690Log2);
+        A690DpuProgram(A690_DPU_PROG_WRITE | A690_DPU_PROG_FLUSH, A690Log2);
+    } else if (probe >= 4) {
+        A690DispPowerUp(TRUE, A690Log2);
+    }
 }
 
 typedef struct _A690_ADAPTER {

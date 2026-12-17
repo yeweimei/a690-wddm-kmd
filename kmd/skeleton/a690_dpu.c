@@ -1,0 +1,493 @@
+// A690 display processing unit (DPU 8.0, sc8280xp) sub-block bring-up.
+//
+// Everything here is derived from the mainline Linux DPU driver:
+//   dpu_hw_intf.c     INTF timing engine formulas (setup_timing_engine)
+//   dpu_hw_lm.c       LM op_mode / out_size
+//   dpu_hw_dsc_1_2.c  DSC 1.2 hw block (encoder +0x100/+0x200, ctl +0xf00/+0xf80)
+//   dpu_hw_ctl.c      CTL_TOP / active bits / flush registers
+//   dpu_hw_pingpong.c PP bind (INTF_MUX / DSC_CTL low nibble)
+//
+// Target mode (1600x2560 @120Hz, dual DSI + DSC 1.1, split):
+//   per-interface stream timing is the DSC-compressed timing QCDX programs:
+//     width 267 (= ceil(800 * 8bpp / 24bpp)), height 2560,
+//     htotal 407 (hspw 40, hbp 40, hfp 60), vtotal 5472 (vspw 4, vbp 18,
+//     vfp 2890).
+//   Registers marked "observed" were read back from QCDX on the test machine
+//   (2026-12-17, display on) and are not derivable from mainline code alone.
+
+#include <ntddk.h>
+
+#include "a690_dpu.h"
+
+#define A690_DPU_TAG 'U69A'
+
+#define A690_MDP_PA     0x0AE01000ULL
+#define A690_MDP_SIZE   0x90000u
+
+/* ---- offsets inside the MDP aperture (dpu_8_0_sc8280xp.h) ---- */
+#define DPU_TOP_OFF     0x00000u
+#define DPU_LM_OFF      0x44000u
+#define DPU_CTL_OFF     0x15000u
+#define DPU_INTF_OFF    0x34000u
+#define DPU_PP_OFF      0x69000u
+#define DPU_DCE_OFF     0x80000u
+
+/* MDP top */
+#define TOP_INTR_EN         0x010u
+
+/* CTL */
+#define CTL_TOP             0x014u
+#define CTL_FLUSH           0x018u
+#define CTL_START           0x01cu
+#define CTL_DSC_ACTIVE      0x0e8u
+#define CTL_INTF_ACTIVE     0x0f4u
+#define CTL_DSC_FLUSH       0x104u
+#define CTL_INTF_FLUSH      0x110u
+#define CTL_PERIPH_FLUSH    0x128u
+#define CTL_INTF_MASTER     0x134u
+
+/* LM */
+#define LM_OP_MODE          0x00u
+#define LM_OUT_SIZE         0x04u
+
+/* INTF */
+#define INTF_TIMING_EN           0x000u
+#define INTF_CONFIG              0x004u
+#define INTF_HSYNC_CTL           0x008u
+#define INTF_VSYNC_PERIOD_F0     0x00cu
+#define INTF_VSYNC_PULSE_F0      0x014u
+#define INTF_DISPLAY_V_START_F0  0x01cu
+#define INTF_DISPLAY_V_END_F0    0x024u
+#define INTF_ACTIVE_V_START_F0   0x02cu
+#define INTF_ACTIVE_V_END_F0     0x034u
+#define INTF_DISPLAY_HCTL        0x03cu
+#define INTF_ACTIVE_HCTL         0x040u
+#define INTF_POLARITY_CTL        0x050u
+#define INTF_CONFIG2             0x060u
+#define INTF_DISPLAY_DATA_HCTL   0x064u
+#define INTF_ACTIVE_DATA_HCTL    0x068u
+#define INTF_PANEL_FORMAT        0x090u
+#define INTF_MUX                 0x25cu
+
+/* INTF_CONFIG bits */
+#define INTF_CFG_ACTIVE_H_EN     (1u << 29)
+#define INTF_CFG_ACTIVE_V_EN     (1u << 30)
+
+/* INTF_CONFIG2 bits */
+#define INTF_CFG2_DATABUS_WIDEN  (1u << 0)
+#define INTF_CFG2_DATA_HCTL_EN   (1u << 4)
+#define INTF_CFG2_QCDX_BIT8      (1u << 8)  /* observed, meaning TBD */
+#define INTF_CFG2_DCE_COMPRESS   (1u << 12)
+
+/* Pingpong */
+#define PP_DSC_MODE         0x0a0u
+
+/* DSC encoder registers (relative to enc sub-block) */
+#define DSC_ENC_DF_CTRL         0x00u
+#define DSC_ENC_MAIN_CONF       0x30u
+#define DSC_ENC_PICTURE_SIZE    0x34u
+#define DSC_ENC_SLICE_SIZE      0x38u
+#define DSC_ENC_MISC_SIZE       0x3cu
+#define DSC_ENC_HRD_DELAYS      0x40u
+#define DSC_ENC_RC_SCALE        0x44u
+#define DSC_ENC_RC_SCALE_INC_DEC 0x48u
+#define DSC_ENC_RC_OFFSETS_1    0x4cu
+#define DSC_ENC_RC_OFFSETS_2    0x50u
+#define DSC_ENC_RC_OFFSETS_3    0x54u
+#define DSC_ENC_RC_OFFSETS_4    0x58u
+#define DSC_ENC_FLATNESS_QP     0x5cu
+#define DSC_ENC_RC_MODEL_SIZE   0x60u
+#define DSC_ENC_RC_CONFIG       0x64u
+#define DSC_ENC_RC_BUF_THRESH_0 0x68u
+#define DSC_ENC_RC_BUF_THRESH_1 0x6cu
+#define DSC_ENC_RC_BUF_THRESH_2 0x70u
+#define DSC_ENC_RC_BUF_THRESH_3 0x74u
+#define DSC_ENC_RC_MIN_QP_0     0x78u
+#define DSC_ENC_RC_MIN_QP_1     0x7cu
+#define DSC_ENC_RC_MIN_QP_2     0x80u
+#define DSC_ENC_RC_MAX_QP_0     0x84u
+#define DSC_ENC_RC_MAX_QP_1     0x88u
+#define DSC_ENC_RC_MAX_QP_2     0x8cu
+#define DSC_ENC_RC_BPG_OFFSETS_0 0x90u
+#define DSC_ENC_RC_BPG_OFFSETS_1 0x94u
+#define DSC_ENC_RC_BPG_OFFSETS_2 0x98u
+
+/* DSC control registers (relative to ctl sub-block) */
+#define DSC_CTL_CTL         0x00u
+#define DSC_CTL_CFG         0x04u
+#define DSC_CTL_DATA_SWAP   0x08u
+#define DSC_CTL_CLK_CTRL    0x0cu
+
+/* QCDX observed register config blocks (see doc comments in header) */
+#define A690_INTF_CFG_OBSERVED     0x00800000u
+
+#define A690_ARRAY_SIZE(a) (sizeof(a) / sizeof((a)[0]))
+
+/*
+ * Per-interface (DSC-compressed) stream timing seen in QCDX's live config.
+ * Reconstructed from the INTF timing registers:
+ *   hsync_ctl     0x01970028 -> period 407, pulse 40
+ *   display_hctl  0x015a0050 -> hsync_start 80 (hbp 40), end 346 (hfp 60)
+ *   vsync_period  0x0021fba0 -> 407 * 5472
+ *   vsync_pulse   0x0000065c -> 407 * 4
+ *   disp_v_start  0x000022fa -> 407 * 22  (vspw 4 + vbp 18)
+ *   disp_v_end    0x001008f9 -> 407 * 2582 - 1 (vfp 2890)
+ */
+typedef struct _A690_DISP_MODE {
+    ULONG Width;        /* 267 = ceil(800 * 8 / 24) compressed pclk */
+    ULONG Height;       /* 2560 */
+    ULONG HTotal;       /* 407 */
+    ULONG VTotal;       /* 5472 */
+    ULONG HSyncPulse;   /* 40 */
+    ULONG HBackPorch;   /* 40 */
+    ULONG HFrontPorch;  /* 60 */
+    ULONG VSyncPulse;   /* 4 */
+    ULONG VBackPorch;   /* 18 */
+    ULONG VFrontPorch;  /* 2890 */
+    ULONG PictureWidth;   /* 800  (per DSC encoder / per LM) */
+    ULONG PictureHeight;  /* 2560 */
+    ULONG DceBytesPerLine;/* 800  compressed bytes per line per DCE */
+    BOOLEAN WideBus;
+    BOOLEAN Compression;
+} A690_DISP_MODE;
+
+static VOID A690DpuGetMode(A690_DISP_MODE *m)
+{
+    RtlZeroMemory(m, sizeof(*m));
+    m->Width = 267u;
+    m->Height = 2560u;
+    m->HTotal = 407u;
+    m->VTotal = 5472u;
+    m->HSyncPulse = 40u;
+    m->HBackPorch = 40u;
+    m->HFrontPorch = 60u;
+    m->VSyncPulse = 4u;
+    m->VBackPorch = 18u;
+    m->VFrontPorch = 2890u;
+    m->PictureWidth = 800u;
+    m->PictureHeight = 2560u;
+    m->DceBytesPerLine = 800u;
+    m->WideBus = TRUE;
+    m->Compression = TRUE;
+}
+
+typedef struct _A690_DPU_CTX {
+    volatile UCHAR *Mdp;
+    A690_LOG_FN Log;
+    BOOLEAN Write;
+    ULONG Match;
+    ULONG Differ;
+    ULONG Written;
+    ULONG Bad;
+} A690_DPU_CTX;
+
+typedef struct _A690_REG_VAL {
+    ULONG Off;
+    ULONG Val;
+    const char *Name;
+} A690_REG_VAL;
+
+static ULONG A690DpuRead(volatile UCHAR *base, ULONG off)
+{
+    return READ_REGISTER_ULONG((volatile ULONG *)(base + off));
+}
+
+static VOID A690DpuWrite(volatile UCHAR *base, ULONG off, ULONG val)
+{
+    WRITE_REGISTER_ULONG((volatile ULONG *)(base + off), val);
+}
+
+static VOID A690DpuCheck(A690_DPU_CTX *c, const char *name, ULONG off,
+                         ULONG want, ULONG mask)
+{
+    ULONG cur = A690DpuRead(c->Mdp, off);
+    ULONG nv;
+
+    if ((cur & mask) == (want & mask)) {
+        c->Match++;
+        c->Log(name, cur, want);
+        return;
+    }
+    c->Differ++;
+    c->Log(name, cur, want); /* current vs wanted */
+    if (!c->Write)
+        return;
+    nv = (cur & ~mask) | (want & mask);
+    A690DpuWrite(c->Mdp, off, nv);
+    c->Written++;
+    cur = A690DpuRead(c->Mdp, off);
+    if ((cur & mask) == (want & mask)) {
+        c->Log("dpu wr ok", cur, off);
+    } else {
+        c->Bad++;
+        c->Log("dpu wr bad", cur, want);
+    }
+}
+
+static VOID A690DpuCheckF(A690_DPU_CTX *c, ULONG off, ULONG want, ULONG mask,
+                          const char *fmt, ...)
+{
+    char nm[64];
+    va_list args;
+
+    va_start(args, fmt);
+    RtlStringCbVPrintfA(nm, sizeof(nm), fmt, args);
+    va_end(args);
+    A690DpuCheck(c, nm, off, want, mask);
+}
+
+/* ---- DSC encoder config for DSC 1.1, 8bpp, 800x2560, 800x20 slices ---- */
+static const A690_REG_VAL g_A690DscEncRegs[] = {
+    { DSC_ENC_DF_CTRL, 0x257c0202u, "df_ctrl" },
+    { DSC_ENC_MAIN_CONF, 0x10120258u, "main_conf" },
+    { DSC_ENC_PICTURE_SIZE, 0x0a000320u, "picture_size" },
+    { DSC_ENC_SLICE_SIZE, 0x00140320u, "slice_size" },
+    { DSC_ENC_MISC_SIZE, 0x00000320u, "misc_size" },
+    { DSC_ENC_HRD_DELAYS, 0x02910200u, "hrd_delays" },
+    { DSC_ENC_RC_SCALE, 0x00000020u, "rc_scale" },
+    { DSC_ENC_RC_SCALE_INC_DEC, 0x000b0247u, "rc_scale_inc_dec" },
+    { DSC_ENC_RC_OFFSETS_1, 0x0000000cu, "rc_offsets_1" },
+    { DSC_ENC_RC_OFFSETS_2, 0x0368050eu, "rc_offsets_2" },
+    { DSC_ENC_RC_OFFSETS_3, 0x10e01800u, "rc_offsets_3" },
+    { DSC_ENC_RC_OFFSETS_4, 0x00000000u, "rc_offsets_4" },
+    { DSC_ENC_FLATNESS_QP, 0x00000983u, "flatness_qp" },
+    { DSC_ENC_RC_MODEL_SIZE, 0x00002000u, "rc_model_size" },
+    { DSC_ENC_RC_CONFIG, 0x03316b06u, "rc_config" },
+    { DSC_ENC_RC_BUF_THRESH_0, 0x382a1c0eu, "rc_buf_thresh_0" },
+    { DSC_ENC_RC_BUF_THRESH_1, 0x69625446u, "rc_buf_thresh_1" },
+    { DSC_ENC_RC_BUF_THRESH_2, 0x7b797770u, "rc_buf_thresh_2" },
+    { DSC_ENC_RC_BUF_THRESH_3, 0x00007e7du, "rc_buf_thresh_3" },
+    { DSC_ENC_RC_MIN_QP_0, 0x00308400u, "rc_min_qp_0" },
+    { DSC_ENC_RC_MIN_QP_1, 0x00318c63u, "rc_min_qp_1" },
+    { DSC_ENC_RC_MIN_QP_2, 0x00d394a5u, "rc_min_qp_2" },
+    { DSC_ENC_RC_MAX_QP_0, 0x00731484u, "rc_max_qp_0" },
+    { DSC_ENC_RC_MAX_QP_1, 0x00a4a0e7u, "rc_max_qp_1" },
+    { DSC_ENC_RC_MAX_QP_2, 0x00f6b58bu, "rc_max_qp_2" },
+    { DSC_ENC_RC_BPG_OFFSETS_0, 0x3cf80002u, "rc_bpg_offsets_0" },
+    { DSC_ENC_RC_BPG_OFFSETS_1, 0x36e38e3au, "rc_bpg_offsets_1" },
+    { DSC_ENC_RC_BPG_OFFSETS_2, 0x34d34d36u, "rc_bpg_offsets_2" },
+};
+
+/* DSC control sub-block: dsc_ctl = PP index (0/1), cfg = enable + bpc8 + video */
+static const A690_REG_VAL g_A690DscCtlRegs[] = {
+    { DSC_CTL_CFG, 0x00000801u, "dsc_cfg" },
+    { DSC_CTL_DATA_SWAP, 0x0002c688u, "data_in_swap" },
+    { DSC_CTL_CLK_CTRL, 0xc0000000u, "clk_ctrl" },
+};
+
+static VOID A690DpuPlanTop(A690_DPU_CTX *c)
+{
+    A690DpuCheck(c, "dpu.top.intr_en", DPU_TOP_OFF + TOP_INTR_EN,
+                 0x0c000000u, 0xffffffffu);
+}
+
+static VOID A690DpuPlanCtl(A690_DPU_CTX *c)
+{
+    A690DpuCheck(c, "dpu.ctl.top", DPU_CTL_OFF + CTL_TOP, 0xf0000000u,
+                 0xffffffffu);
+    A690DpuCheck(c, "dpu.ctl.dsc_active", DPU_CTL_OFF + CTL_DSC_ACTIVE,
+                 0x3u, 0xffffffffu);
+    A690DpuCheck(c, "dpu.ctl.intf_active", DPU_CTL_OFF + CTL_INTF_ACTIVE,
+                 0x6u, 0xffffffffu);
+    A690DpuCheck(c, "dpu.ctl.intf_master", DPU_CTL_OFF + CTL_INTF_MASTER,
+                 0x2u, 0xffffffffu);
+    A690DpuCheck(c, "dpu.ctl.layer_active", DPU_CTL_OFF + 0x130u,
+                 0x0u, 0xffffffffu);
+    A690DpuCheck(c, "dpu.ctl.pipe_active", DPU_CTL_OFF + 0x12cu,
+                 0x0u, 0xffffffffu);
+}
+
+static VOID A690DpuPlanLm(A690_DPU_CTX *c, const A690_DISP_MODE *m)
+{
+    ULONG i;
+
+    for (i = 0; i < 2; i++) {
+        ULONG b = DPU_LM_OFF + i * 0x1000u;
+        /* QCDX sets bit1 (0x2) on both; lm1 adds SPLIT_LEFT_RIGHT (bit31) */
+        ULONG op = 0x2u | (i ? 0x80000000u : 0u);
+
+        A690DpuCheckF(c, b + LM_OP_MODE, op, 0xffffffffu,
+                      "dpu.lm%u.op_mode", i);
+        A690DpuCheckF(c, b + LM_OUT_SIZE,
+                      (m->PictureHeight << 16) | m->PictureWidth, 0xffffffffu,
+                      "dpu.lm%u.out_size", i);
+    }
+}
+
+static VOID A690DpuPlanIntf(A690_DPU_CTX *c, const A690_DISP_MODE *m, ULONG idx)
+{
+    ULONG b = DPU_INTF_OFF + idx * 0x1000u; /* intf1 0x35000, intf2 0x36000 */
+    ULONG hsync_period = m->HSyncPulse + m->HBackPorch + m->Width + m->HFrontPorch;
+    ULONG vsync_period = m->VSyncPulse + m->VBackPorch + m->Height + m->VFrontPorch;
+    ULONG display_v_start = (m->VSyncPulse + m->VBackPorch) * hsync_period;
+    ULONG display_v_end = (vsync_period - m->VFrontPorch) * hsync_period - 1u;
+    ULONG hsync_start_x = m->HBackPorch + m->HSyncPulse;
+    ULONG hsync_end_x = hsync_period - m->HFrontPorch - 1u;
+    ULONG hsync_ctl = (hsync_period << 16) | m->HSyncPulse;
+    ULONG display_hctl = (hsync_end_x << 16) | hsync_start_x;
+    ULONG cfg, cfg2, data_width, data_hctl;
+
+    cfg = A690_INTF_CFG_OBSERVED;
+    cfg2 = 0;
+    if (m->WideBus)
+        cfg2 |= INTF_CFG2_DATABUS_WIDEN;
+    if (!(m->Compression && !m->WideBus))
+        cfg2 |= INTF_CFG2_DATA_HCTL_EN;
+    if (m->Compression)
+        cfg2 |= INTF_CFG2_DCE_COMPRESS | INTF_CFG2_QCDX_BIT8;
+
+    if (m->Compression) {
+        data_width = m->WideBus ? ((m->DceBytesPerLine + 5u) / 6u)
+                                : ((m->DceBytesPerLine + 2u) / 3u);
+    } else if (m->WideBus) {
+        data_width = m->Width >> 1;
+    } else {
+        data_width = m->Width;
+    }
+    data_hctl = ((hsync_start_x + data_width - 1u) << 16) | hsync_start_x;
+
+    A690DpuCheckF(c, b + INTF_TIMING_EN, idx == 1 ? 1u : 0u, 0xffffffffu,
+                  "dpu.intf%u.timing_en", idx);
+    A690DpuCheckF(c, b + INTF_CONFIG, cfg, 0xffffffffu,
+                  "dpu.intf%u.config", idx);
+    A690DpuCheckF(c, b + INTF_HSYNC_CTL, hsync_ctl, 0xffffffffu,
+                  "dpu.intf%u.hsync_ctl", idx);
+    A690DpuCheckF(c, b + INTF_VSYNC_PERIOD_F0, vsync_period * hsync_period,
+                  0xffffffffu, "dpu.intf%u.vsync_period", idx);
+    A690DpuCheckF(c, b + INTF_VSYNC_PULSE_F0, m->VSyncPulse * hsync_period,
+                  0xffffffffu, "dpu.intf%u.vsync_pulse", idx);
+    A690DpuCheckF(c, b + INTF_DISPLAY_V_START_F0, display_v_start, 0xffffffffu,
+                  "dpu.intf%u.disp_v_start", idx);
+    A690DpuCheckF(c, b + INTF_DISPLAY_V_END_F0, display_v_end, 0xffffffffu,
+                  "dpu.intf%u.disp_v_end", idx);
+    A690DpuCheckF(c, b + INTF_ACTIVE_V_START_F0, 0u, 0xffffffffu,
+                  "dpu.intf%u.active_v_start", idx);
+    A690DpuCheckF(c, b + INTF_ACTIVE_V_END_F0, 0u, 0xffffffffu,
+                  "dpu.intf%u.active_v_end", idx);
+    A690DpuCheckF(c, b + INTF_DISPLAY_HCTL, display_hctl, 0xffffffffu,
+                  "dpu.intf%u.disp_hctl", idx);
+    A690DpuCheckF(c, b + INTF_ACTIVE_HCTL, 0u, 0xffffffffu,
+                  "dpu.intf%u.active_hctl", idx);
+    A690DpuCheckF(c, b + INTF_POLARITY_CTL, 0u, 0xffffffffu,
+                  "dpu.intf%u.polarity", idx);
+    A690DpuCheckF(c, b + INTF_CONFIG2, cfg2, 0xffffffffu,
+                  "dpu.intf%u.config2", idx);
+    A690DpuCheckF(c, b + INTF_DISPLAY_DATA_HCTL, data_hctl, 0xffffffffu,
+                  "dpu.intf%u.disp_data_hctl", idx);
+    A690DpuCheckF(c, b + INTF_ACTIVE_DATA_HCTL, 0u, 0xffffffffu,
+                  "dpu.intf%u.active_data_hctl", idx);
+    /* RGB888 8bpc: bpc fields 0 (BPC8), 0x21 in bits 8-15 */
+    A690DpuCheckF(c, b + INTF_PANEL_FORMAT, 0x00002100u, 0xffffffffu,
+                  "dpu.intf%u.panel_format", idx);
+    /* QCDX's INTF_MUX carries 0xf in bits 16-19; PP index in the low nibble */
+    A690DpuCheckF(c, b + INTF_MUX, 0x000f0000u | (idx - 1u), 0xffffffffu,
+                  "dpu.intf%u.intf_mux", idx);
+}
+
+static VOID A690DpuPlanDsc(A690_DPU_CTX *c)
+{
+    ULONG i, k;
+
+    for (i = 0; i < 2; i++) {
+        ULONG enc = DPU_DCE_OFF + (i == 0 ? 0x100u : 0x200u);
+        ULONG ctl = DPU_DCE_OFF + (i == 0 ? 0xf00u : 0xf80u);
+
+        for (k = 0; k < A690_ARRAY_SIZE(g_A690DscEncRegs); k++) {
+            A690DpuCheckF(c, enc + g_A690DscEncRegs[k].Off,
+                          g_A690DscEncRegs[k].Val, 0xffffffffu,
+                          "dpu.dsc%u.%s", i, g_A690DscEncRegs[k].Name);
+        }
+        /* dsc_ctl binds the DSC to its PP (0 or 1); 0xf would be disabled */
+        A690DpuCheckF(c, ctl + DSC_CTL_CTL, i, 0xffffffffu,
+                      "dpu.dsc%u.dsc_ctl", i);
+        for (k = 0; k < A690_ARRAY_SIZE(g_A690DscCtlRegs); k++) {
+            A690DpuCheckF(c, ctl + g_A690DscCtlRegs[k].Off,
+                          g_A690DscCtlRegs[k].Val, 0xffffffffu,
+                          "dpu.dsc%u.%s", i, g_A690DscCtlRegs[k].Name);
+        }
+        /* informational: shared DCE common config (not modeled yet) */
+        c->Log("dpu.dsc.cmn", A690DpuRead(c->Mdp, DPU_DCE_OFF), 0);
+    }
+}
+
+static VOID A690DpuPlanPp(A690_DPU_CTX *c)
+{
+    ULONG i;
+
+    for (i = 0; i < 2; i++) {
+        ULONG b = DPU_PP_OFF + i * 0x1000u;
+        /* QCDX leaves tear/fbc/dsc_mode at 0 for this video-mode panel */
+        A690DpuCheckF(c, b + 0x000u, 0u, 0xffffffffu, "dpu.pp%u.tear_check_en", i);
+        A690DpuCheckF(c, b + 0x034u, 0u, 0xffffffffu, "dpu.pp%u.fbc_mode", i);
+        A690DpuCheckF(c, b + PP_DSC_MODE, 0u, 0xffffffffu, "dpu.pp%u.dsc_mode", i);
+    }
+}
+
+/*
+ * Trigger the CTL flush (and start) for the pipeline built above.
+ * Register semantics from dpu_hw_ctl.c::dpu_hw_ctl_trigger_flush_v1().
+ * SsppFlush is the CTL_FLUSH mask for the source pipes in use (0 = none yet).
+ */
+static VOID A690DpuFlush(A690_DPU_CTX *c, ULONG SsppFlush)
+{
+    ULONG b = DPU_CTL_OFF;
+    /* pending_flush_mask: LM0+LM1 (bits 6,7), CTL blanket bit 17,
+     * INTF index bit 31, DSC index bit 22, periph index bit 30, plus SSPP bits */
+    ULONG pending = SsppFlush | (1u << 6) | (1u << 7) | (1u << 17) |
+                    (1u << 22) | (1u << 30) | (1u << 31);
+
+    A690DpuWrite(c->Mdp, b + CTL_INTF_FLUSH, 0x6u);   /* intf1 + intf2 */
+    A690DpuWrite(c->Mdp, b + CTL_DSC_FLUSH, 0x3u);    /* dsc0 + dsc1 */
+    A690DpuWrite(c->Mdp, b + CTL_PERIPH_FLUSH, 0x6u); /* intf1 + intf2 */
+    A690DpuWrite(c->Mdp, b + CTL_FLUSH, pending);
+    A690DpuWrite(c->Mdp, b + CTL_START, 0x1u);
+    c->Log("dpu flush start", pending, A690DpuRead(c->Mdp, b + CTL_FLUSH));
+}
+
+NTSTATUS A690DpuProgram(ULONG Flags, A690_LOG_FN Log)
+{
+    PHYSICAL_ADDRESS pa;
+    volatile UCHAR *mdp = NULL;
+    A690_DPU_CTX ctx;
+    A690_DISP_MODE mode;
+    BOOLEAN ok;
+
+    if (!Log)
+        return STATUS_INVALID_PARAMETER;
+
+    pa.QuadPart = A690_MDP_PA;
+    mdp = (volatile UCHAR *)MmMapIoSpaceEx(pa, A690_MDP_SIZE,
+                                           PAGE_READWRITE | PAGE_NOCACHE);
+    if (!mdp) {
+        Log("dpu map failed", 0, 0);
+        return STATUS_UNSUCCESSFUL;
+    }
+
+    RtlZeroMemory(&ctx, sizeof(ctx));
+    ctx.Mdp = mdp;
+    ctx.Log = Log;
+    ctx.Write = (Flags & A690_DPU_PROG_WRITE) != 0;
+    A690DpuGetMode(&mode);
+
+    Log("dpu program", Flags, 0);
+
+    A690DpuPlanTop(&ctx);
+    A690DpuPlanCtl(&ctx);
+    A690DpuPlanLm(&ctx, &mode);
+    A690DpuPlanIntf(&ctx, &mode, 1);
+    A690DpuPlanIntf(&ctx, &mode, 2);
+    A690DpuPlanDsc(&ctx);
+    A690DpuPlanPp(&ctx);
+
+    if ((Flags & A690_DPU_PROG_FLUSH) && ctx.Write)
+        A690DpuFlush(&ctx, 0u);
+
+    Log("dpu plan result", ctx.Match, (ctx.Differ << 16) | ctx.Written);
+    Log("dpu plan bad", ctx.Bad, Flags);
+
+    ok = (ctx.Differ == 0 && ctx.Bad == 0) ||
+         (ctx.Write && ctx.Bad == 0);
+
+    MmUnmapIoSpace((PVOID)mdp, A690_MDP_SIZE);
+    return ok ? STATUS_SUCCESS : STATUS_UNSUCCESSFUL;
+}
